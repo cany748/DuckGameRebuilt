@@ -49,10 +49,12 @@ while read -r src; do
 	obj="$OUT/$name.o"
 	stamp="$OUT/$name.opts"
 	llvm=
-	[[ "$LLVM_ASSEMBLIES" == *" $name "* ]] && llvm=llvm
+	[[ "$LLVM_ASSEMBLIES" == *" $name "* ]] && llvm=llvm-a57
 	want="$MONO_OPT|$llvm"
 	if [ "$name" = DuckGame ]; then
 		want="$want|$GAME_OPT|$GAME_INLINELIMIT"
+	elif [ "$name" = FNA ]; then
+		want="$want|$GAME_INLINELIMIT"
 	fi
 	[ "$(cat "$stamp" 2>/dev/null)" = "$want" ] || rm -f "$obj"
 	echo "$want" > "$stamp"
@@ -66,12 +68,14 @@ while read -r src; do
 		rm -f "$OUT/$name-llvm.o"
 		if [ -n "$llvm" ]; then
 			compiler="$LLVM_AOT_DIR/mono-aot-cross"
-			aot_opts="$aot_opts,llvm,llvm-path=$LLVM_AOT_DIR/,llvm-outfile=$OUT/$name-llvm.o"
+			aot_opts="$aot_opts,llvm,llvm-path=$LLVM_AOT_DIR/,llvm-outfile=$OUT/$name-llvm.o,llvmllc=-mcpu=cortex-a57"
 		fi
 		# An empty MONO_INLINELIMIT would read as 0 and turn inlining off, so it is only set when given.
 		limit=()
 		if [ "$name" = DuckGame ]; then
 			opt="$opt $GAME_OPT"
+			[ -n "$GAME_INLINELIMIT" ] && limit=(MONO_INLINELIMIT="$GAME_INLINELIMIT")
+		elif [ "$name" = FNA ]; then
 			[ -n "$GAME_INLINELIMIT" ] && limit=(MONO_INLINELIMIT="$GAME_INLINELIMIT")
 		fi
 		if ! env "${limit[@]}" MONO_PATH="$INPUT" "$compiler" $opt --path="$INPUT" --aot="$aot_opts,outfile=$obj" "$INPUT/$file" > "$OUT/$name.log" 2>&1; then

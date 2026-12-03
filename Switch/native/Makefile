@@ -30,7 +30,11 @@ INCLUDES	:=	include mono-nx build/gen
 ICON		:=	icon.jpg
 
 FNA_LIBS	:=	$(TOPDIR)/build/fna
-MONO_CFG	:=	libnx.arm64.Debug
+ifneq ($(wildcard $(MONO_NX_ROOT)/artifacts/obj/mono/libnx.arm64.Release/out/lib/libmonosgen-2.0.a),)
+	MONO_CFG	?=	libnx.arm64.Release
+else
+	MONO_CFG	?=	libnx.arm64.Debug
+endif
 
 ARCH	:=	-march=armv8-a+crc+crypto -mtune=cortex-a57 -mtp=soft -fPIE
 
@@ -70,7 +74,7 @@ LIBS	:= \
 			$(ICU_NX_INSTALL_DIR)/lib/libicuuc.a \
 			$(ICU_NX_INSTALL_DIR)/lib/libicudata.a \
 			$(MONO_NX_ROOT)/artifacts/obj/mono/$(MONO_CFG)/out/lib/libmonosgen-2.0.a \
-			$(MONO_NX_ROOT)/artifacts/obj/mono/$(MONO_CFG)/out/lib/libmono-component-debugger-static.a \
+			$(MONO_NX_ROOT)/artifacts/obj/mono/$(MONO_CFG)/out/lib/libmono-component-debugger-stub-static.a \
 			$(MONO_NX_ROOT)/artifacts/obj/mono/$(MONO_CFG)/out/lib/libmono-component-diagnostics_tracing-stub-static.a \
 			$(MONO_NX_ROOT)/artifacts/obj/mono/$(MONO_CFG)/out/lib/libmono-component-hot_reload-stub-static.a \
 			$(MONO_NX_ROOT)/artifacts/obj/mono/$(MONO_CFG)/out/lib/libmono-component-marshal-ilgen-static.a \
