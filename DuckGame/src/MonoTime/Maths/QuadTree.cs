@@ -23,6 +23,33 @@ namespace DuckGame
 
         public Rectangle rectangle => _rectangle;
 
+        internal QuadTree FindLeaf(Vec2 pos)
+        {
+            QuadTree quadTree = this;
+            while (quadTree != null)
+            {
+                if (!quadTree._split)
+                    return quadTree;
+                if (pos.x > quadTree._position.x + quadTree._width || pos.y > quadTree._position.y + quadTree._width)
+                    return null;
+                int index = 0;
+                if (pos.x > quadTree._position.x + quadTree._halfWidth)
+                    index = 1;
+                if (pos.y > quadTree._position.y + quadTree._halfWidth)
+                    index += 2;
+                quadTree = quadTree._children[index];
+            }
+            return null;
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        internal bool StrictlyContainsLeafPoint(Vec2 pos) =>
+            !_split && pos.x > _position.x && pos.x <= _position.x + _width && pos.y > _position.y && pos.y <= _position.y + _width;
+
+        internal Thing[] LeafItems(Type key) => _objects.Items(key);
+
+        internal Thing[] LeafItems(int typeId, Type key) => _objects.Items(typeId, key);
+
         public QuadTree(int depth, Vec2 position, float width, int max = 4, QuadTree parent = null)
         {
             _depth = depth;
@@ -87,7 +114,7 @@ namespace DuckGame
             {
                 if (!quadTree._split)
                 {
-                    foreach (Thing t in quadTree._objects.Items(key))
+                    foreach (Thing t in quadTree._objects.Items(TypeId<T>.Id, key))
                     {
                         if (!t.removeFromLevel && t != ignore && (layer == null || layer == t.layer) && Collision.Point(pos, t))
                             return (T)(object)t;
@@ -116,7 +143,7 @@ namespace DuckGame
             {
                 if (!quadTree._split)
                 {
-                    foreach (Thing t in quadTree._objects.Items(key))
+                    foreach (Thing t in quadTree._objects.Items(TypeId<T>.Id, key))
                     {
                         if (!t.removeFromLevel && t != ignore && Collision.Point(pos, t))
                             return (T)(object)t;
@@ -145,7 +172,7 @@ namespace DuckGame
             {
                 if (!quadTree._split)
                 {
-                    foreach (Thing t in quadTree._objects.Items(key))
+                    foreach (Thing t in quadTree._objects.Items(TypeId<T>.Id, key))
                     {
                         if (!t.removeFromLevel && Collision.Point(pos, t) && pFilter(t))
                             return (T)(object)t;
@@ -174,7 +201,7 @@ namespace DuckGame
             {
                 if (!quadTree._split)
                 {
-                    foreach (Thing t in quadTree._objects.Items(key))
+                    foreach (Thing t in quadTree._objects.Items(TypeId<T>.Id, key))
                     {
                         if (!t.removeFromLevel && Collision.Point(pos, t))
                             return (T)(object)t;
@@ -287,7 +314,7 @@ namespace DuckGame
             {
                 if (!quadTree._split)
                 {
-                    foreach (Thing t in quadTree._objects.Items(key))
+                    foreach (Thing t in quadTree._objects.Items(TypeId<T>.Id, key))
                     {
                         if (!t.removeFromLevel && t != ignore && (layer == null || layer == t.placementLayer) && Collision.Point(pos, t))
                             return (T)(object)t;
@@ -316,7 +343,7 @@ namespace DuckGame
             {
                 if (!quadTree._split)
                 {
-                    foreach (Thing t in quadTree._objects.Items(key))
+                    foreach (Thing t in quadTree._objects.Items(TypeId<T>.Id, key))
                     {
                         if (!t.removeFromLevel && filter(t) && Collision.Point(pos, t))
                             return (T)(object)t;
@@ -346,7 +373,7 @@ namespace DuckGame
                 if (!quadTree._split)
                 {
                     Type key = typeof(T);
-                    foreach (Thing t in quadTree._objects.Items(key))
+                    foreach (Thing t in quadTree._objects.Items(TypeId<T>.Id, key))
                     {
                         if (!t.removeFromLevel && t != ignore && (layer == null || layer == t.layer) && Collision.Line(p1, p2, t))
                             return (T)(object)t;
@@ -374,7 +401,7 @@ namespace DuckGame
                 if (!quadTree._split)
                 {
                     Type key = typeof(T);
-                    foreach (Thing t in quadTree._objects.Items(key))
+                    foreach (Thing t in quadTree._objects.Items(TypeId<T>.Id, key))
                     {
                         if (!t.removeFromLevel && t != ignore && Collision.Line(p1, p2, t))
                             return (T)(object)t;
@@ -402,7 +429,7 @@ namespace DuckGame
                 if (!quadTree._split)
                 {
                     Type key = typeof(T);
-                    foreach (Thing t in quadTree._objects.Items(key))
+                    foreach (Thing t in quadTree._objects.Items(TypeId<T>.Id, key))
                     {
                         if (!t.removeFromLevel && Collision.Line(p1, p2, t))
                             return (T)(object)t;
@@ -431,7 +458,7 @@ namespace DuckGame
                 if (!quadTree._split)
                 {
                     Type key = typeof(T);
-                    foreach (Thing t in quadTree._objects.Items(key))
+                    foreach (Thing t in quadTree._objects.Items(TypeId<T>.Id, key))
                     {
                         if (!t.removeFromLevel && t != ignore && (layer == null || layer == t.layer) && Collision.Line(p1, p2, t))
                             objList.Add((T)(object)t);
@@ -460,7 +487,7 @@ namespace DuckGame
                 if (!quadTree._split)
                 {
                     Type key = typeof(T);
-                    foreach (Thing t in quadTree._objects.Items(key))
+                    foreach (Thing t in quadTree._objects.Items(TypeId<T>.Id, key))
                     {
                         if (!t.removeFromLevel && t != ignore && Collision.Line(p1, p2, t))
                             objList.Add((T)(object)t);
@@ -489,7 +516,7 @@ namespace DuckGame
                 if (!quadTree._split)
                 {
                     Type key = typeof(T);
-                    foreach (Thing t in quadTree._objects.Items(key))
+                    foreach (Thing t in quadTree._objects.Items(TypeId<T>.Id, key))
                     {
                         if (!t.removeFromLevel && Collision.Line(p1, p2, t))
                             objList.Add((T)(object)t);
@@ -518,7 +545,7 @@ namespace DuckGame
                 if (!quadTree._split)
                 {
                     Type key = typeof(T);
-                    foreach (Thing thing in quadTree._objects.Items(key))
+                    foreach (Thing thing in quadTree._objects.Items(TypeId<T>.Id, key))
                     {
                         if (!thing.removeFromLevel && thing != ignore && (layer == null || layer == thing.layer))
                         {
@@ -554,7 +581,7 @@ namespace DuckGame
                 if (!quadTree._split)
                 {
                     Type key = typeof(T);
-                    foreach (Thing thing in quadTree._objects.Items(key))
+                    foreach (Thing thing in quadTree._objects.Items(TypeId<T>.Id, key))
                     {
                         if (!thing.removeFromLevel && thing != ignore)
                         {
@@ -590,7 +617,7 @@ namespace DuckGame
                 if (!quadTree._split)
                 {
                     Type key = typeof(T);
-                    foreach (Thing thing in quadTree._objects.Items(key))
+                    foreach (Thing thing in quadTree._objects.Items(TypeId<T>.Id, key))
                     {
                         if (!thing.removeFromLevel)
                         {
@@ -625,7 +652,7 @@ namespace DuckGame
                 if (!quadTree._split)
                 {
                     Type key = typeof(T);
-                    foreach (Thing t in quadTree._objects.Items(key))
+                    foreach (Thing t in quadTree._objects.Items(TypeId<T>.Id, key))
                     {
                         if (!t.removeFromLevel && (layer == null || layer == t.layer) && Collision.Rect(p1, p2, t) && filter((T)(object)t))
                             return (T)(object)t;
@@ -653,7 +680,7 @@ namespace DuckGame
                 if (!quadTree._split)
                 {
                     Type key = typeof(T);
-                    foreach (Thing t in quadTree._objects.Items(key))
+                    foreach (Thing t in quadTree._objects.Items(TypeId<T>.Id, key))
                     {
                         if (!t.removeFromLevel && Collision.Rect(p1, p2, t) && filter((T)(object)t))
                             return (T)(object)t;
@@ -681,7 +708,7 @@ namespace DuckGame
                 if (!quadTree._split)
                 {
                     Type key = typeof(T);
-                    foreach (Thing t in quadTree._objects.Items(key))
+                    foreach (Thing t in quadTree._objects.Items(TypeId<T>.Id, key))
                     {
                         if (!t.removeFromLevel && t != ignore && (layer == null || layer == t.layer) && Collision.Rect(p1, p2, t))
                             return (T)(object)t;
@@ -709,7 +736,7 @@ namespace DuckGame
                 if (!quadTree._split)
                 {
                     Type key = typeof(T);
-                    foreach (Thing t in quadTree._objects.Items(key))
+                    foreach (Thing t in quadTree._objects.Items(TypeId<T>.Id, key))
                     {
                         if (!t.removeFromLevel && t != ignore && Collision.Rect(p1, p2, t))
                             return (T)(object)t;
@@ -737,7 +764,7 @@ namespace DuckGame
                 if (!quadTree._split)
                 {
                     Type key = typeof(T);
-                    foreach (Thing t in quadTree._objects.Items(key))
+                    foreach (Thing t in quadTree._objects.Items(TypeId<T>.Id, key))
                     {
                         if (!t.removeFromLevel && Collision.Rect(p1, p2, t))
                             return (T)(object)t;
@@ -765,7 +792,7 @@ namespace DuckGame
                 if (!quadTree._split)
                 {
                     Type key = typeof(T);
-                    foreach (Thing t in quadTree._objects.Items(key))
+                    foreach (Thing t in quadTree._objects.Items(TypeId<T>.Id, key))
                     {
                         if (!t.removeFromLevel && Collision.Rect(p1, p2, t))
                             outList.Add((T)(object)t);
@@ -793,7 +820,7 @@ namespace DuckGame
                 if (!quadTree._split)
                 {
                     Type key = typeof(T);
-                    foreach (Thing t in quadTree._objects.Items(key))
+                    foreach (Thing t in quadTree._objects.Items(TypeId<T>.Id, key))
                     {
                         if (!t.removeFromLevel && t != ignore && (layer == null || layer == t.layer) && Collision.Circle(p1, radius, t))
                             return (T)(object)t;
@@ -821,7 +848,7 @@ namespace DuckGame
                 if (!quadTree._split)
                 {
                     Type key = typeof(T);
-                    foreach (Thing t in quadTree._objects.Items(key))
+                    foreach (Thing t in quadTree._objects.Items(TypeId<T>.Id, key))
                     {
                         if (!t.removeFromLevel && t != ignore && Collision.Circle(p1, radius, t))
                             return (T)(object)t;
@@ -849,7 +876,7 @@ namespace DuckGame
                 if (!quadTree._split)
                 {
                     Type key = typeof(T);
-                    foreach (Thing t in quadTree._objects.Items(key))
+                    foreach (Thing t in quadTree._objects.Items(TypeId<T>.Id, key))
                     {
                         if (!t.removeFromLevel && Collision.Circle(p1, radius, t))
                             return (T)(object)t;
@@ -877,7 +904,7 @@ namespace DuckGame
                 if (!quadTree._split)
                 {
                     Type key = typeof(T);
-                    foreach (Thing t in quadTree._objects.Items(key))
+                    foreach (Thing t in quadTree._objects.Items(TypeId<T>.Id, key))
                     {
                         if (!t.removeFromLevel && Collision.Circle(p1, radius, t))
                             outList.Add((T)(object)t);

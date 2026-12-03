@@ -252,26 +252,37 @@ namespace DuckGame
                     _nodes[index4].hSpeed = num6;
                 if (_nodes[index4].hSpeed < 0 && _nodes[index4].hSpeed < -num6)
                     _nodes[index4].hSpeed = -num6;
-                foreach (PhysicsObject physicsObject in Level.CheckPointAll<PhysicsObject>(_nodes[index4].position))
+                Vec2 nodePos = _nodes[index4].position;
+                QuadTreeObjectList.CellList cell = Level.current.things.CollisionPointCell(nodePos, TypeId<PhysicsObject>.Id);
+                if (cell != null)
                 {
-                    if (physicsObject.hSpeed > 0 && _nodes[index4].hSpeed < physicsObject.hSpeed)
+                    QuadTreeObjectList.ThingSlot[] items = cell.Items;
+                    int cellCount = cell.Count;
+                    for (int cIdx = 0; cIdx < cellCount; ++cIdx)
                     {
-                        _nodes[index4].hSpeed += physicsObject.hSpeed;
-                        if (Math.Abs(physicsObject.hSpeed) > 2)
+                        Thing cellThing = items[cIdx].Item;
+                        if (cellThing.removeFromLevel || !cellThing.ContainsPoint(nodePos))
+                            continue;
+                        PhysicsObject physicsObject = (PhysicsObject)cellThing;
+                        if (physicsObject.hSpeed > 0 && _nodes[index4].hSpeed < physicsObject.hSpeed)
                         {
-                            if (Math.Abs(physicsObject.hSpeed) > 4)
-                                flag2 = true;
-                            flag1 = true;
+                            _nodes[index4].hSpeed += physicsObject.hSpeed;
+                            if (Math.Abs(physicsObject.hSpeed) > 2)
+                            {
+                                if (Math.Abs(physicsObject.hSpeed) > 4)
+                                    flag2 = true;
+                                flag1 = true;
+                            }
                         }
-                    }
-                    if (physicsObject.hSpeed < 0 && _nodes[index4].hSpeed > physicsObject.hSpeed)
-                    {
-                        _nodes[index4].hSpeed += physicsObject.hSpeed;
-                        if (Math.Abs(physicsObject.hSpeed) > 2)
+                        if (physicsObject.hSpeed < 0 && _nodes[index4].hSpeed > physicsObject.hSpeed)
                         {
-                            if (Math.Abs(physicsObject.hSpeed) > 4)
-                                flag2 = true;
-                            flag1 = true;
+                            _nodes[index4].hSpeed += physicsObject.hSpeed;
+                            if (Math.Abs(physicsObject.hSpeed) > 2)
+                            {
+                                if (Math.Abs(physicsObject.hSpeed) > 4)
+                                    flag2 = true;
+                                flag1 = true;
+                            }
                         }
                     }
                 }

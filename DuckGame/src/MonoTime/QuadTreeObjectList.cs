@@ -27,7 +27,7 @@ namespace DuckGame
         public void RandomizeObjectOrder()
         {
             _bigList = new HashSet<Thing>(_bigList.OrderBy(x => Rando.Int(999999)).ToList());
-            _dynamicSnapshots.Clear();
+            ClearDynamicSnapshots();
         }
 
         public QuadTree quadTree => _quadTree;
@@ -128,22 +128,55 @@ namespace DuckGame
         }
 
         // Collision queries scan these sets many times per frame and the sets change only in RefreshState,
-        // so they are handed out as arrays in the sets' enumeration order, rebuilt after a change.
-        private readonly Dictionary<Type, Thing[]> _dynamicSnapshots = new Dictionary<Type, Thing[]>();
+        // so they are handed out as arrays indexed by dense TypeIndex ID, rebuilt after a change.
+        private Thing[][] _dynamicSnapshotsByType = Array.Empty<Thing[]>();
 
-        public Thing[] GetDynamicObjects(Type key)
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        public Thing[] GetDynamicObjects(int typeId, Type key)
         {
-            if (_dynamicSnapshots.TryGetValue(key, out Thing[] snapshot))
-                return snapshot;
+            Thing[][] table = _dynamicSnapshotsByType;
+            if ((uint)typeId < (uint)table.Length)
+            {
+                Thing[] cached = table[typeId];
+                if (cached != null)
+                    return cached;
+            }
+            return BuildDynamicSnapshot(typeId, key);
+        }
+
+        public Thing[] GetDynamicObjects(Type key) => GetDynamicObjects(TypeIndex.Get(key), key);
+
+        private Thing[] BuildDynamicSnapshot(int typeId, Type key)
+        {
             HashSet<Thing> list;
             if (key == typeof(Thing))
                 list = _bigList;
             else if (!_objectsByType.TryGetValue(key, out list))
                 list = _emptyList;
-            snapshot = new Thing[list.Count];
-            list.CopyTo(snapshot);
-            _dynamicSnapshots[key] = snapshot;
+            Thing[] snapshot = list.Count == 0 ? Array.Empty<Thing>() : new Thing[list.Count];
+            if (snapshot.Length > 0)
+                list.CopyTo(snapshot);
+            if (typeId >= _dynamicSnapshotsByType.Length)
+            {
+                int newLen = _dynamicSnapshotsByType.Length == 0 ? 64 : _dynamicSnapshotsByType.Length;
+                while (newLen <= typeId)
+                    newLen *= 2;
+                Array.Resize(ref _dynamicSnapshotsByType, newLen);
+            }
+            _dynamicSnapshotsByType[typeId] = snapshot;
             return snapshot;
+        }
+
+        private void ClearDynamicSnapshots()
+        {
+            if (_dynamicSnapshotsByType.Length > 0)
+                Array.Clear(_dynamicSnapshotsByType, 0, _dynamicSnapshotsByType.Length);
+        }
+
+        private void InvalidateDynamicSnapshot(int typeId)
+        {
+            if ((uint)typeId < (uint)_dynamicSnapshotsByType.Length)
+                _dynamicSnapshotsByType[typeId] = null;
         }
 
         public HashSet<Thing> GetStaticObjects(Type key)
@@ -165,7 +198,13 @@ namespace DuckGame
         //    return first;
         //}
 
-        public bool HasStaticObjects(Type key) => key == typeof(Thing) || _staticObjectsByType.ContainsKey(key);
+        private bool[] _hasStaticByType = new bool[128];
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        public bool HasStaticObjects(int typeId) =>
+            typeId == TypeId<Thing>.Id || ((uint)typeId < (uint)_hasStaticByType.Length && _hasStaticByType[typeId]);
+
+        public bool HasStaticObjects(Type key) => HasStaticObjects(TypeIndex.Get(key));
 
         public int Count => _bigList.Count;
 
@@ -197,11 +236,13 @@ namespace DuckGame
             _bigList.Clear();
             _addThings.Clear();
             _objectsByType.Clear();
-            _dynamicSnapshots.Clear();
+            ClearDynamicSnapshots();
             _staticObjectsByType.Clear();
+            Array.Clear(_hasStaticByType, 0, _hasStaticByType.Length);
             _quadTree.Clear();
             _allObjectsByType.Clear();
             Buckets.Clear();
+            Array.Clear(_gridsByType, 0, _gridsByType.Length);
         }
 
         public bool Contains(Thing obj) => _bigList.Contains(obj);
@@ -271,59 +312,266 @@ namespace DuckGame
         //    return true;
         //}
 
+        internal struct ThingSlot
+        {
+            public Thing Item;
+        }
+
+        internal struct MaterialThingSlot
+        {
+            public MaterialThing Item;
+        }
+
+        internal sealed class CellList
+        {
+            public ThingSlot[] Items = new ThingSlot[4];
+            public int Count;
+
+            [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+            public void Add(Thing item)
+            {
+                if (Count == Items.Length)
+                    Array.Resize(ref Items, Count * 2);
+                Items[Count++].Item = item;
+            }
+
+            public void RemoveIdentity(Thing item)
+            {
+                ThingSlot[] items = Items;
+                int count = Count;
+                // Moving objects are added after static level tiles, so scanning from the tail finds them in
+                // a few iterations while preserving exact list order.
+                for (int i = count - 1; i >= 0; i--)
+                {
+                    if (ReferenceEquals(items[i].Item, item))
+                    {
+                        int last = count - 1;
+                        for (int j = i; j < last; j++)
+                            items[j].Item = items[j + 1].Item;
+                        items[last].Item = null;
+                        Count = last;
+                        return;
+                    }
+                }
+            }
+        }
+
+        internal struct CellListSlot
+        {
+            public CellList List;
+        }
+
+        // Inverted per-type spatial grid: one flat 64x32 cell window (6400x3200 world px) centered on the
+        // first registered thing of that type, plus an open-addressed long-keyed overflow table for far cells.
+        // Eliminates both Dictionary<Vec2, ...> and Dictionary<int, List<Thing>> lookups (and Mono's virtual
+        // GenericEqualityComparer<int>.Equals) from every collision query.
+        internal sealed class TypeCellGrid
+        {
+            public const int Width = 64;
+            public const int Height = 32;
+            public const int Shift = 6;
+            public int OriginX;
+            public int OriginY;
+            public bool HasOrigin;
+            public readonly CellListSlot[] Dense = new CellListSlot[Width * Height];
+
+            private long[] _ovKeys;
+            private CellListSlot[] _ovVals;
+            private int _ovCount;
+
+            [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+            public CellList Get(int x, int y)
+            {
+                int lx = x - OriginX;
+                int ly = y - OriginY;
+                if ((uint)lx < Width && (uint)ly < Height)
+                    return Dense[(ly << Shift) | lx].List;
+                return _ovKeys != null ? FindOverflow(x, y) : null;
+            }
+
+            public CellList GetOrCreate(int x, int y)
+            {
+                if (!HasOrigin)
+                {
+                    OriginX = x - (Width >> 1);
+                    OriginY = y - (Height >> 1);
+                    HasOrigin = true;
+                }
+                int lx = x - OriginX;
+                int ly = y - OriginY;
+                if ((uint)lx < Width && (uint)ly < Height)
+                {
+                    int idx = (ly << Shift) | lx;
+                    CellList c = Dense[idx].List;
+                    if (c == null)
+                        Dense[idx].List = c = new CellList();
+                    return c;
+                }
+                return GetOrCreateOverflow(x, y);
+            }
+
+            private CellList FindOverflow(int x, int y)
+            {
+                long key = ((long)x << 32) | (uint)y;
+                int mask = _ovKeys.Length - 1;
+                int slot = unchecked(x * 73856093 ^ y * 19349663) & mask;
+                while (true)
+                {
+                    CellList c = _ovVals[slot].List;
+                    if (c == null)
+                        return null;
+                    if (_ovKeys[slot] == key)
+                        return c;
+                    slot = (slot + 1) & mask;
+                }
+            }
+
+            private CellList GetOrCreateOverflow(int x, int y)
+            {
+                if (_ovKeys == null)
+                {
+                    _ovKeys = new long[32];
+                    _ovVals = new CellListSlot[32];
+                }
+                else if ((_ovCount + 1) * 2 > _ovKeys.Length)
+                {
+                    long[] oldKeys = _ovKeys;
+                    CellListSlot[] oldVals = _ovVals;
+                    int newLen = oldKeys.Length * 2;
+                    int newMask = newLen - 1;
+                    _ovKeys = new long[newLen];
+                    _ovVals = new CellListSlot[newLen];
+                    for (int i = 0; i < oldKeys.Length; i++)
+                    {
+                        CellList c = oldVals[i].List;
+                        if (c == null)
+                            continue;
+                        long k = oldKeys[i];
+                        int ox = (int)(k >> 32);
+                        int oy = (int)k;
+                        int s = unchecked(ox * 73856093 ^ oy * 19349663) & newMask;
+                        while (_ovVals[s].List != null)
+                            s = (s + 1) & newMask;
+                        _ovKeys[s] = k;
+                        _ovVals[s].List = c;
+                    }
+                }
+                long key = ((long)x << 32) | (uint)y;
+                int mask = _ovKeys.Length - 1;
+                int slot = unchecked(x * 73856093 ^ y * 19349663) & mask;
+                while (true)
+                {
+                    CellList c = _ovVals[slot].List;
+                    if (c == null)
+                    {
+                        c = new CellList();
+                        _ovKeys[slot] = key;
+                        _ovVals[slot].List = c;
+                        _ovCount++;
+                        return c;
+                    }
+                    if (_ovKeys[slot] == key)
+                        return c;
+                    slot = (slot + 1) & mask;
+                }
+            }
+        }
+
+        private TypeCellGrid[] _gridsByType = new TypeCellGrid[128];
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        internal TypeCellGrid GetGrid(int typeId)
+        {
+            TypeCellGrid[] grids = _gridsByType;
+            return (uint)typeId < (uint)grids.Length ? grids[typeId] : null;
+        }
+
+        private TypeCellGrid GetOrCreateGrid(int typeId)
+        {
+            if (typeId >= _gridsByType.Length)
+            {
+                int newLen = _gridsByType.Length;
+                while (newLen <= typeId)
+                    newLen *= 2;
+                Array.Resize(ref _gridsByType, newLen);
+            }
+            TypeCellGrid grid = _gridsByType[typeId];
+            if (grid == null)
+                _gridsByType[typeId] = grid = new TypeCellGrid();
+            return grid;
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        internal CellList GetCell(int typeId, int x, int y)
+        {
+            TypeCellGrid grid = GetGrid(typeId);
+            return grid != null ? grid.Get(x, y) : null;
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        internal CellList CollisionPointCell(Vec2 point, int typeId)
+        {
+            TypeCellGrid grid = GetGrid(typeId);
+            if (grid == null)
+                return null;
+            return grid.Get((int)((point.x + offset) / cellsize), (int)((point.y + offset) / cellsize));
+        }
+
         public IEnumerable<Thing> GetThings(Vec2 Position, float width, float height, Type t)
         {
             if (float.IsNaN(width) || float.IsNaN(height))
             {
                 yield break;
             }
+            TypeCellGrid grid = GetGrid(TypeIndex.Get(t));
+            if (grid == null)
+                yield break;
             Vec2[] ids = GetIdForObj(Position, width, height);
-            int typekey = t.GetHashCode();
             if (ids.Length == 1)
             {
-                if (Buckets.TryGetValue(ids[0], out Dictionary<int, List<Thing>> output) && 
-                    output.TryGetValue(typekey, out List<Thing> outputthings))
+                CellList outputthings = grid.Get((int)ids[0].x, (int)ids[0].y);
+                if (outputthings != null)
                 {
-                    
-                    foreach (Thing thing in outputthings)
-                    {
-                        yield return thing;
-                    }
-                   
+                    for (int i = 0; i < outputthings.Count; i++)
+                        yield return outputthings.Items[i].Item;
                 }
             }
             else
             {
                 if (_queryIds > Int32.MaxValue - 1)
-                {
                     _queryIds = 0;
-                }
                 int queryId = _queryIds++;
                 for (int i = 0; i < ids.Length; i++)
                 {
                     Vec2 bucket = ids[i];
-                    if (Buckets.TryGetValue(bucket, out Dictionary<int, List<Thing>> output) && 
-                        output.TryGetValue(typekey, out List<Thing> outputthings))
+                    CellList outputthings = grid.Get((int)bucket.x, (int)bucket.y);
+                    if (outputthings != null)
                     {
-                       foreach (Thing item in outputthings)
-                       {
+                        for (int j = 0; j < outputthings.Count; j++)
+                        {
+                            Thing item = outputthings.Items[j].Item;
                             if (item._queryId != queryId)
                             {
                                 item._queryId = queryId;
                                 yield return item;
                             }
-                       }
-                        
+                        }
                     }
                 }
             }
         }
         private int _queryIds = 0;
 
+        public void GetThingsInto(Vec2 Position, float width, float height, Type t, List<Thing> into) =>
+            GetThingsInto(Position, width, height, TypeIndex.Get(t), into);
+
         // GetThings(Position, width, height, t) written into a list: the same things in the same order.
-        public void GetThingsInto(Vec2 Position, float width, float height, Type t, List<Thing> into)
+        public void GetThingsInto(Vec2 Position, float width, float height, int typeId, List<Thing> into)
         {
             if (float.IsNaN(width) || float.IsNaN(height))
+                return;
+            TypeCellGrid grid = GetGrid(typeId);
+            if (grid == null)
                 return;
             height = height * 0.5f;
             width = width * 0.5f;
@@ -331,29 +579,33 @@ namespace DuckGame
             int bottom = (int)((Position.y - height + offset) / cellsize);
             int right = (int)((Position.x + width + offset) / cellsize);
             int left = (int)((Position.x - width + offset) / cellsize);
-            int typekey = t.GetHashCode();
             if (left == right && top == bottom)
             {
-                if (Buckets.TryGetValue(new Vec2(left, bottom), out Dictionary<int, List<Thing>> cell) &&
-                    cell.TryGetValue(typekey, out List<Thing> cellThings))
-                    into.AddRange(cellThings);
+                CellList cellThings = grid.Get(left, bottom);
+                if (cellThings != null)
+                {
+                    ThingSlot[] items = cellThings.Items;
+                    int count = cellThings.Count;
+                    for (int i = 0; i < count; i++)
+                        into.Add(items[i].Item);
+                }
                 return;
             }
             if (_queryIds > Int32.MaxValue - 1)
-            {
                 _queryIds = 0;
-            }
             int queryId = _queryIds++;
             for (int x = left; x <= right; x++)
             {
                 for (int y = bottom; y <= top; y++)
                 {
-                    if (Buckets.TryGetValue(new Vec2(x, y), out Dictionary<int, List<Thing>> cell) &&
-                        cell.TryGetValue(typekey, out List<Thing> cellThings))
+                    CellList cellThings = grid.Get(x, y);
+                    if (cellThings != null)
                     {
-                        for (int i = 0; i < cellThings.Count; i++)
+                        ThingSlot[] items = cellThings.Items;
+                        int count = cellThings.Count;
+                        for (int i = 0; i < count; i++)
                         {
-                            Thing item = cellThings[i];
+                            Thing item = items[i].Item;
                             if (item._queryId != queryId)
                             {
                                 item._queryId = queryId;
@@ -365,10 +617,16 @@ namespace DuckGame
             }
         }
 
+        public Thing CollisionLineFirst(Vec2 p1, Vec2 p2, Type t) =>
+            CollisionLineFirst(p1, p2, TypeIndex.Get(t));
+
         // The first thing GetThings(p1, p2, t) (the line cells) would yield that is still in the level and
         // touches the segment (Level.CollisionLine), without the iterator and the cell array.
-        public Thing CollisionLineFirst(Vec2 p1, Vec2 p2, Type t)
+        public Thing CollisionLineFirst(Vec2 p1, Vec2 p2, int typeId)
         {
+            TypeCellGrid grid = GetGrid(typeId);
+            if (grid == null)
+                return null;
             int y0 = (int)((p2.y + offset) / cellsize);
             int y1 = (int)((p1.y + offset) / cellsize);
             int x0 = (int)((p2.x + offset) / cellsize);
@@ -384,15 +642,16 @@ namespace DuckGame
                 left -= LineLeniancy;
                 right += LineLeniancy;
             }
-            int typekey = t.GetHashCode();
             if (left == right && top == bottom)
             {
-                if (Buckets.TryGetValue(new Vec2(left, top), out Dictionary<int, List<Thing>> cell) &&
-                    cell.TryGetValue(typekey, out List<Thing> cellThings))
+                CellList cellThings = grid.Get(left, top);
+                if (cellThings != null)
                 {
-                    for (int i = 0; i < cellThings.Count; i++)
+                    ThingSlot[] items = cellThings.Items;
+                    int count = cellThings.Count;
+                    for (int i = 0; i < count; i++)
                     {
-                        Thing item = cellThings[i];
+                        Thing item = items[i].Item;
                         if (!item.removeFromLevel && Collision.Line(p1, p2, item))
                             return item;
                     }
@@ -400,20 +659,20 @@ namespace DuckGame
                 return null;
             }
             if (_queryIds > Int32.MaxValue - 1)
-            {
                 _queryIds = 0;
-            }
             int queryId = _queryIds++;
             for (int x = left; x <= right; x++)
             {
                 for (int y = top; y <= bottom; y++)
                 {
-                    if (Buckets.TryGetValue(new Vec2(x, y), out Dictionary<int, List<Thing>> cell) &&
-                        cell.TryGetValue(typekey, out List<Thing> cellThings))
+                    CellList cellThings = grid.Get(x, y);
+                    if (cellThings != null)
                     {
-                        for (int i = 0; i < cellThings.Count; i++)
+                        ThingSlot[] items = cellThings.Items;
+                        int count = cellThings.Count;
+                        for (int i = 0; i < count; i++)
                         {
-                            Thing item = cellThings[i];
+                            Thing item = items[i].Item;
                             if (item._queryId != queryId)
                             {
                                 item._queryId = queryId;
@@ -429,34 +688,33 @@ namespace DuckGame
 
         public IEnumerable<Thing> GetThings(Vec2 p1, Vec2 p2, Type t) //Line
         {
+            TypeCellGrid grid = GetGrid(TypeIndex.Get(t));
+            if (grid == null)
+                yield break;
             Vec2[] ids = GetIdForLine(p1, p2);
-            int typekey = t.GetHashCode();
             if (ids.Length == 1)
             {
-                if (Buckets.TryGetValue(ids[0], out Dictionary<int, List<Thing>> output) &&
-                    output.TryGetValue(typekey, out List<Thing> outputthings))
+                CellList outputthings = grid.Get((int)ids[0].x, (int)ids[0].y);
+                if (outputthings != null)
                 {
-                    foreach (Thing thing in outputthings)
-                    {
-                        yield return thing;
-                    }
+                    for (int i = 0; i < outputthings.Count; i++)
+                        yield return outputthings.Items[i].Item;
                 }
             }
             else
             {
                 if (_queryIds > Int32.MaxValue - 1)
-                {
                     _queryIds = 0;
-                }
                 int queryId = _queryIds++;
                 for (int i = 0; i < ids.Length; i++)
                 {
                     Vec2 bucket = ids[i];
-                    if (Buckets.TryGetValue(bucket, out Dictionary<int, List<Thing>> output) &&
-                        output.TryGetValue(typekey, out List<Thing> outputthings))
+                    CellList outputthings = grid.Get((int)bucket.x, (int)bucket.y);
+                    if (outputthings != null)
                     {
-                        foreach (Thing item in outputthings)
+                        for (int j = 0; j < outputthings.Count; j++)
                         {
+                            Thing item = outputthings.Items[j].Item;
                             if (item._queryId != queryId)
                             {
                                 item._queryId = queryId;
@@ -506,201 +764,104 @@ namespace DuckGame
             {
                 return;
             }
-            Vec2[] buckets = GetIdForObjThing(topLeft, bottomRight);//GetIdForObj(thing.position, thing.right - thing.left, thing.bottom - thing.top);
-
-            if (thing.Buckets.SequenceEqual(buckets))
+            Vec2[] buckets = GetIdForObjThing(topLeft, bottomRight);
+            if (current.Length == buckets.Length)
             {
-                return;
-            }
-            int ThingHashCode = typeof(Thing).GetHashCode();
-            int[] baseTypeKeys = GetBaseTypeKeys(thing.GetType());
-            foreach (Vec2 item in thing.Buckets)
-            {
-                if (Buckets.TryGetValue(item, out Dictionary<int, List<Thing>> output))
+                bool same = true;
+                for (int i = 0; i < current.Length; i++)
                 {
-                    foreach (int hashcode in baseTypeKeys)
+                    if (current[i].x != buckets[i].x || current[i].y != buckets[i].y)
                     {
-                        if (output.TryGetValue(hashcode, out List<Thing> output2))
-                        {
-                            RemoveFromCell(output2, thing);
-                        }
-                        else
-                        {
-                            output[hashcode] = new List<Thing>() { };
-                        }
-                        //_allObjectsByType.Add(key, obj);
+                        same = false;
+                        break;
                     }
-                    if (output.TryGetValue(ThingHashCode, out List<Thing> output3))
-                    {
-                        RemoveFromCell(output[ThingHashCode], thing);
-                    }
-                    continue;
                 }
-                output = new Dictionary<int, List<Thing>>();
-                output[ThingHashCode] = new List<Thing>() { };
-                //foreach (System.Type key in Editor.AllBaseTypes[thing.GetType()])
-                //{
-                //    //output[key].Add(thing);
-                //    if (output.TryGetValue(key, out List<Thing> output2))
-                //    {
-                //        output2.Remove(thing);
-                //    }
-                //    else
-                //    {
-                //        output[key] = new List<Thing>() {  };
-                //    }
-                //    //_allObjectsByType.Add(key, obj);
-                //}
-                //Console.WriteLine(item);
+                if (same)
+                    return;
+            }
+            int[] typeIds = GetBaseTypeIdsWithThing(thing.GetType());
+            for (int ti = 0; ti < typeIds.Length; ti++)
+            {
+                TypeCellGrid grid = GetOrCreateGrid(typeIds[ti]);
+                for (int ci = 0; ci < current.Length; ci++)
+                {
+                    CellList cell = grid.Get((int)current[ci].x, (int)current[ci].y);
+                    cell?.RemoveIdentity(thing);
+                }
+                for (int ci = 0; ci < buckets.Length; ci++)
+                {
+                    grid.GetOrCreate((int)buckets[ci].x, (int)buckets[ci].y).Add(thing);
+                }
             }
             thing.Buckets = buckets;
-            foreach (Vec2 item in thing.Buckets)
-            {
-                if (Buckets.TryGetValue(item, out Dictionary<int, List<Thing>> output))
-                {
-                    foreach (int hashcode in baseTypeKeys)
-                    {
-                        if (output.TryGetValue(hashcode, out List<Thing> output2))
-                        {
-                            output2.Add(thing);
-                        }
-                        else
-                        {
-                            output[hashcode] = new List<Thing>() { thing };
-                        }
-
-                        //_allObjectsByType.Add(key, obj);
-                    }
-                    output[ThingHashCode].Add(thing);
-                    continue;
-                }
-                output = new Dictionary<int, List<Thing>>();
-                output[ThingHashCode] = new List<Thing>() { thing };
-                foreach (int hashcode in baseTypeKeys)
-                {
-                    if (output.TryGetValue(hashcode, out List<Thing> output2))
-                    {
-                        output2.Add(thing);
-                    }
-                    else
-                    {
-                        output[hashcode] = new List<Thing>() { thing };
-                    }
-                    //_allObjectsByType.Add(key, obj);
-                }
-                Buckets[item] = output;
-                //Console.WriteLine(item);
-                //if (!MostAssigned)
-                //{
-                //    MostAssigned = true;
-                //    TopLeftMost = item;
-                //    BottomRightMost = item;
-                //}
-                //else
-                //{
-                //    if (item.x < TopLeftMost.x)
-                //        TopLeftMost.x = item.x;
-                //    if (item.y > TopLeftMost.y)
-                //        TopLeftMost.y = item.y;
-                //    if (item.x > BottomRightMost.x)
-                //        BottomRightMost.x = item.x;
-                //    if (item.y < BottomRightMost.y)
-                //        BottomRightMost.y = item.y;
-                //}
-                Buckets[item] = output;
-            }
-
-
-        }
-        // List.Remove compares through EqualityComparer<Thing>, a virtual Equals call per element under
-        // Mono AOT. No Thing overrides Equals and the Switch build loads no mods, so identity is the same test.
-        private static void RemoveFromCell(List<Thing> cell, Thing thing)
-        {
-#if SWITCH
-            for (int i = 0; i < cell.Count; i++)
-            {
-                if (ReferenceEquals(cell[i], thing))
-                {
-                    cell.RemoveAt(i);
-                    return;
-                }
-            }
-#else
-            cell.Remove(thing);
-#endif
         }
 
-        // Hash keys of a type's base types (Editor.AllBaseTypes), in the same order, computed once per type.
-        private static readonly Dictionary<Type, int[]> BaseTypeKeys = new Dictionary<Type, int[]>();
-
+        // Dense TypeIndex IDs of a type's base types (Editor.AllBaseTypes) plus typeof(Thing), computed once per type.
+        private static readonly Dictionary<Type, int[]> BaseTypeIdsWithThing = new Dictionary<Type, int[]>();
+        private static readonly Dictionary<Type, int[]> BaseTypeIdsOnly = new Dictionary<Type, int[]>();
         private static Dictionary<Type, List<Type>> _baseTypeKeysSource;
 
-        private static int[] GetBaseTypeKeys(Type type)
+        private static int[] GetBaseTypeIdsWithThing(Type type)
         {
             if (_baseTypeKeysSource != Editor.AllBaseTypes)
             {
-                BaseTypeKeys.Clear();
+                BaseTypeIdsWithThing.Clear();
+                BaseTypeIdsOnly.Clear();
                 _baseTypeKeysSource = Editor.AllBaseTypes;
             }
-            if (!BaseTypeKeys.TryGetValue(type, out int[] keys))
+            if (!BaseTypeIdsWithThing.TryGetValue(type, out int[] ids))
             {
                 List<Type> baseTypes = Editor.AllBaseTypes[type];
-                keys = new int[baseTypes.Count];
-                for (int i = 0; i < keys.Length; i++)
-                    keys[i] = baseTypes[i].GetHashCode();
-                BaseTypeKeys[type] = keys;
+                int thingId = TypeId<Thing>.Id;
+                bool hasThing = false;
+                int[] onlyIds = new int[baseTypes.Count];
+                for (int i = 0; i < baseTypes.Count; i++)
+                {
+                    int id = TypeIndex.Get(baseTypes[i]);
+                    onlyIds[i] = id;
+                    if (id == thingId)
+                        hasThing = true;
+                }
+                BaseTypeIdsOnly[type] = onlyIds;
+                if (hasThing)
+                    ids = onlyIds;
+                else
+                {
+                    ids = new int[onlyIds.Length + 1];
+                    Array.Copy(onlyIds, ids, onlyIds.Length);
+                    ids[onlyIds.Length] = thingId;
+                }
+                BaseTypeIdsWithThing[type] = ids;
             }
-            return keys;
+            return ids;
+        }
+
+        private static int[] GetBaseTypeIdsOnly(Type type)
+        {
+            if (_baseTypeKeysSource != Editor.AllBaseTypes || !BaseTypeIdsOnly.TryGetValue(type, out int[] ids))
+            {
+                GetBaseTypeIdsWithThing(type);
+                ids = BaseTypeIdsOnly[type];
+            }
+            return ids;
         }
 
         public void RegisterObject(Thing thing)
         {
-            //if (thing.position == Vec2.Zero)
-            //{
-            //    DevConsole.Log(thing.ToString());
-            //}
-
             if (thing is Fluid)
-            {
                 return;
-            }
 
-            thing.Buckets = GetIdForObjThing(thing.topLeft, thing.bottomRight); // float size = Math.Max(Math.Max(thing.right - thing.left, thing.bottom - thing.top), 16);
+            Vec2[] buckets = GetIdForObjThing(thing.topLeft, thing.bottomRight);
+            thing.Buckets = buckets;
             thing.oldposition = thing.position;
-            int[] baseTypeKeys = GetBaseTypeKeys(thing.GetType());
-            int thingKey = typeof(Thing).GetHashCode();
-            foreach (Vec2 item in thing.Buckets)
+            int[] typeIds = GetBaseTypeIdsWithThing(thing.GetType());
+            for (int ti = 0; ti < typeIds.Length; ti++)
             {
-                if (Buckets.TryGetValue(item, out Dictionary<int, List<Thing>> TypeList))
+                TypeCellGrid grid = GetOrCreateGrid(typeIds[ti]);
+                for (int ci = 0; ci < buckets.Length; ci++)
                 {
-                    foreach (int hashcode in baseTypeKeys)
-                    {
-                        if (TypeList.TryGetValue(hashcode, out List<Thing> ThingsWithin))
-                        {
-                            ThingsWithin.Add(thing);
-                        }
-                        else
-                        {
-                            TypeList[hashcode] = new List<Thing>() { thing };
-                        }
-                    }
-                    TypeList[thingKey].Add(thing);
-                    continue;
+                    grid.GetOrCreate((int)buckets[ci].x, (int)buckets[ci].y).Add(thing);
                 }
-                TypeList = new Dictionary<int, List<Thing>>();
-                TypeList[thingKey] = new List<Thing>() { thing };
-                foreach (int hashcode in baseTypeKeys)
-                {
-                    if (TypeList.TryGetValue(hashcode, out List<Thing> ThingsWithin))
-                    {
-                        ThingsWithin.Add(thing);
-                    }
-                    else
-                    {
-                        TypeList[hashcode] = new List<Thing>() { thing };
-                    }
-                }
-                Buckets[item] = TypeList;
             }
         }
         // HashSet<int> objects;
@@ -714,8 +875,14 @@ namespace DuckGame
         // test, done during the walk).
         // The first thing CollisionRectAll(p1, p2, t) would yield that is still in the level, is not ignore
         // and overlaps p1..p2 (Level.CollisionRect), without the iterator and the cell array.
-        public Thing CollisionRectFirst(Vec2 p1, Vec2 p2, Type t, Thing ignore)
+        public Thing CollisionRectFirst(Vec2 p1, Vec2 p2, Type t, Thing ignore) =>
+            CollisionRectFirst(p1, p2, TypeIndex.Get(t), ignore);
+
+        public Thing CollisionRectFirst(Vec2 p1, Vec2 p2, int typeId, Thing ignore)
         {
+            TypeCellGrid grid = GetGrid(typeId);
+            if (grid == null)
+                return null;
             float width = p1.x - p2.x;
             float height = p1.y - p2.y;
             width = width > 0 ? width : -width;
@@ -731,40 +898,41 @@ namespace DuckGame
             int bottom = (int)((position.y - height + offset) / cellsize);
             int right = (int)((position.x + width + offset) / cellsize);
             int left = (int)((position.x - width + offset) / cellsize);
-            int typekey = t.GetHashCode();
             if (left == right && top == bottom)
             {
-                if (Buckets.TryGetValue(new Vec2(left, bottom), out Dictionary<int, List<Thing>> cell) &&
-                    cell.TryGetValue(typekey, out List<Thing> cellThings))
+                CellList cellThings = grid.Get(left, bottom);
+                if (cellThings != null)
                 {
-                    for (int i = 0; i < cellThings.Count; i++)
+                    ThingSlot[] items = cellThings.Items;
+                    int count = cellThings.Count;
+                    for (int i = 0; i < count; i++)
                     {
-                        Thing item = cellThings[i];
-                        if (!item.removeFromLevel && item != ignore && Collision.Rect(p1, p2, item))
+                        Thing item = items[i].Item;
+                        if (!item.removeFromLevel && item != ignore && item.OverlapsRect(p1, p2))
                             return item;
                     }
                 }
                 return null;
             }
             if (_queryIds > Int32.MaxValue - 1)
-            {
                 _queryIds = 0;
-            }
             int queryId = _queryIds++;
             for (int x = left; x <= right; x++)
             {
                 for (int y = bottom; y <= top; y++)
                 {
-                    if (Buckets.TryGetValue(new Vec2(x, y), out Dictionary<int, List<Thing>> cell) &&
-                        cell.TryGetValue(typekey, out List<Thing> cellThings))
+                    CellList cellThings = grid.Get(x, y);
+                    if (cellThings != null)
                     {
-                        for (int i = 0; i < cellThings.Count; i++)
+                        ThingSlot[] items = cellThings.Items;
+                        int count = cellThings.Count;
+                        for (int i = 0; i < count; i++)
                         {
-                            Thing item = cellThings[i];
+                            Thing item = items[i].Item;
                             if (item._queryId != queryId)
                             {
                                 item._queryId = queryId;
-                                if (!item.removeFromLevel && item != ignore && Collision.Rect(p1, p2, item))
+                                if (!item.removeFromLevel && item != ignore && item.OverlapsRect(p1, p2))
                                     return item;
                             }
                         }
@@ -774,8 +942,15 @@ namespace DuckGame
             return null;
         }
 
-        public void CollisionRectAll(Vec2 p1, Vec2 p2, Type t, List<Thing> into)
+        // Non-generic MaterialThing rect query writing into a struct-wrapped slot array: eliminates Mono's
+        // virt_stelemref_class_small_idepth (and its dmb ish barrier), castclass_with_cache, and rgctx
+        // overhead from the hot PhysicsObject.UpdatePhysics() sweeps.
+        internal void CollisionRectAllMaterial(Vec2 p1, Vec2 p2, ref MaterialThingSlot[] into, out int outCount)
         {
+            outCount = 0;
+            TypeCellGrid grid = GetGrid(TypeId<MaterialThing>.Id);
+            if (grid == null)
+                return;
             float width = p1.x - p2.x;
             float height = p1.y - p2.y;
             width = width > 0 ? width : -width;
@@ -791,41 +966,126 @@ namespace DuckGame
             int bottom = (int)((position.y - height + offset) / cellsize);
             int right = (int)((position.x + width + offset) / cellsize);
             int left = (int)((position.x - width + offset) / cellsize);
-            int typekey = t.GetHashCode();
+            MaterialThingSlot[] dst = into;
+            int written = 0;
             if (left == right && top == bottom)
             {
-                if (Buckets.TryGetValue(new Vec2(left, bottom), out Dictionary<int, List<Thing>> cell) &&
-                    cell.TryGetValue(typekey, out List<Thing> cellThings))
+                CellList cellThings = grid.Get(left, bottom);
+                if (cellThings != null)
                 {
-                    for (int i = 0; i < cellThings.Count; i++)
+                    ThingSlot[] items = cellThings.Items;
+                    int count = cellThings.Count;
+                    for (int i = 0; i < count; i++)
                     {
-                        Thing item = cellThings[i];
-                        if (!item.removeFromLevel && Collision.Rect(p1, p2, item))
-                            into.Add(item);
+                        Thing item = items[i].Item;
+                        if (!item.removeFromLevel && item.OverlapsRect(p1, p2))
+                        {
+                            if (dst == null || written == dst.Length)
+                            {
+                                Array.Resize(ref dst, dst == null ? 16 : dst.Length * 2);
+                                into = dst;
+                            }
+                            dst[written++].Item = (MaterialThing)item;
+                        }
                     }
                 }
+                outCount = written;
                 return;
             }
             if (_queryIds > Int32.MaxValue - 1)
-            {
                 _queryIds = 0;
-            }
             int queryId = _queryIds++;
             for (int x = left; x <= right; x++)
             {
                 for (int y = bottom; y <= top; y++)
                 {
-                    if (Buckets.TryGetValue(new Vec2(x, y), out Dictionary<int, List<Thing>> cell) &&
-                        cell.TryGetValue(typekey, out List<Thing> cellThings))
+                    CellList cellThings = grid.Get(x, y);
+                    if (cellThings != null)
                     {
-                        for (int i = 0; i < cellThings.Count; i++)
+                        ThingSlot[] items = cellThings.Items;
+                        int count = cellThings.Count;
+                        for (int i = 0; i < count; i++)
                         {
-                            Thing item = cellThings[i];
+                            Thing item = items[i].Item;
                             if (item._queryId != queryId)
                             {
                                 item._queryId = queryId;
-                                if (!item.removeFromLevel && Collision.Rect(p1, p2, item))
-                                    into.Add(item);
+                                if (!item.removeFromLevel && item.OverlapsRect(p1, p2))
+                                {
+                                    if (dst == null || written == dst.Length)
+                                    {
+                                        Array.Resize(ref dst, dst == null ? 16 : dst.Length * 2);
+                                        into = dst;
+                                    }
+                                    dst[written++].Item = (MaterialThing)item;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            outCount = written;
+        }
+
+        public void CollisionRectAll(Vec2 p1, Vec2 p2, Type t, List<Thing> into) =>
+            CollisionRectAll(p1, p2, TypeIndex.Get(t), into);
+
+        public void CollisionRectAll<T>(Vec2 p1, Vec2 p2, int typeId, List<T> into)
+        {
+            TypeCellGrid grid = GetGrid(typeId);
+            if (grid == null)
+                return;
+            float width = p1.x - p2.x;
+            float height = p1.y - p2.y;
+            width = width > 0 ? width : -width;
+            height = height > 0 ? height : -height;
+            width += cellsize * 2;
+            height += cellsize * 2;
+            Vec2 position = new Vec2(p1.x + (width / 2), p1.y + (height / 2));
+            if (float.IsNaN(width) || float.IsNaN(height))
+                return;
+            height = height * 0.5f;
+            width = width * 0.5f;
+            int top = (int)((position.y + height + offset) / cellsize);
+            int bottom = (int)((position.y - height + offset) / cellsize);
+            int right = (int)((position.x + width + offset) / cellsize);
+            int left = (int)((position.x - width + offset) / cellsize);
+            if (left == right && top == bottom)
+            {
+                CellList cellThings = grid.Get(left, bottom);
+                if (cellThings != null)
+                {
+                    ThingSlot[] items = cellThings.Items;
+                    int count = cellThings.Count;
+                    for (int i = 0; i < count; i++)
+                    {
+                        Thing item = items[i].Item;
+                        if (!item.removeFromLevel && item.OverlapsRect(p1, p2))
+                            into.Add((T)(object)item);
+                    }
+                }
+                return;
+            }
+            if (_queryIds > Int32.MaxValue - 1)
+                _queryIds = 0;
+            int queryId = _queryIds++;
+            for (int x = left; x <= right; x++)
+            {
+                for (int y = bottom; y <= top; y++)
+                {
+                    CellList cellThings = grid.Get(x, y);
+                    if (cellThings != null)
+                    {
+                        ThingSlot[] items = cellThings.Items;
+                        int count = cellThings.Count;
+                        for (int i = 0; i < count; i++)
+                        {
+                            Thing item = items[i].Item;
+                            if (item._queryId != queryId)
+                            {
+                                item._queryId = queryId;
+                                if (!item.removeFromLevel && item.OverlapsRect(p1, p2))
+                                    into.Add((T)(object)item);
                             }
                         }
                     }
@@ -884,56 +1144,47 @@ namespace DuckGame
         {
             return GetThings(position, radius * 2, radius * 2, t);
         }
+        private static readonly List<Thing> EmptyThingList = new List<Thing>(0);
+
         public ICollection<Thing> CollisionPointAll(Vec2 point, Type t)
         {
-            if (Buckets.TryGetValue(new Vec2((int)((point.x + offset) / cellsize), (int)((point.y + offset) / cellsize)), out Dictionary<int, List<Thing>> output))
-            {
-                if (output.TryGetValue(t.GetHashCode(), out List<Thing> output2))
-                {
-                    return output2;
-                }
-            }
-            return new List<Thing>();
+            CellList cell = CollisionPointCell(point, TypeIndex.Get(t));
+            if (cell == null || cell.Count == 0)
+                return EmptyThingList;
+            List<Thing> result = new List<Thing>(cell.Count);
+            for (int i = 0; i < cell.Count; i++)
+                result.Add(cell.Items[i].Item);
+            return result;
         }
         public List<Thing> CollisionPointAllFast(Vec2 point, Type t)
         {
-            if (Buckets.TryGetValue(new Vec2((int)((point.x + offset) / cellsize), (int)((point.y + offset) / cellsize)), out Dictionary<int, List<Thing>> output))
-            {
-                if (output.TryGetValue(t.GetHashCode(), out List<Thing> output2))
-                {
-                    return output2;
-                }
-            }
-            return new List<Thing>();
+            CellList cell = CollisionPointCell(point, TypeIndex.Get(t));
+            if (cell == null || cell.Count == 0)
+                return EmptyThingList;
+            List<Thing> result = new List<Thing>(cell.Count);
+            for (int i = 0; i < cell.Count; i++)
+                result.Add(cell.Items[i].Item);
+            return result;
         }
         public void RemoveDan(Thing thing)
         {
-            //Vec2 p1 = thing.topLeft;
-            //Vec2 p2 = thing.bottomRight;
-            //float Length = Math.Abs(p1.x - p2.x);
-            //float Height = Math.Abs(p1.y - p2.y);
-            //float max = Math.Max(Length, Height);
-            int[] baseTypeKeys = GetBaseTypeKeys(thing.GetType());
-            foreach (Vec2 item in thing.Buckets)
+            Vec2[] buckets = thing.Buckets;
+            if (buckets.Length > 0)
             {
-                if (Buckets.TryGetValue(item, out Dictionary<int, List<Thing>> output))
+                int[] typeIds = GetBaseTypeIdsWithThing(thing.GetType());
+                for (int ti = 0; ti < typeIds.Length; ti++)
                 {
-                    foreach (int hashcode in baseTypeKeys)
+                    TypeCellGrid grid = GetGrid(typeIds[ti]);
+                    if (grid == null)
+                        continue;
+                    for (int ci = 0; ci < buckets.Length; ci++)
                     {
-                        if (output.TryGetValue(hashcode, out List<Thing> output2))
-                        {
-                            RemoveFromCell(output2, thing);
-                        }
-                        //_allObjectsByType.Add(key, obj);
+                        CellList cell = grid.Get((int)buckets[ci].x, (int)buckets[ci].y);
+                        cell?.RemoveIdentity(thing);
                     }
-                    if (output.TryGetValue(typeof(Thing).GetHashCode(), out List<Thing> output3))
-                    {
-                        RemoveFromCell(output3, thing);
-                    }
-                    //output.Remove(thing);
                 }
+                thing.Buckets = Array.Empty<Vec2>();
             }
-            thing.Buckets = new Vec2[0];
         }
         private void RemoveUpdateList(Thing removeThing)
         {
@@ -962,7 +1213,7 @@ namespace DuckGame
                 RemoveUpdateList(removeThing);
                 RemoveDan(removeThing);
                 if (_bigList.Remove(removeThing))
-                    _dynamicSnapshots.Remove(typeof(Thing));
+                    InvalidateDynamicSnapshot(TypeId<Thing>.Id);
                 objectsDirty = true;
             }
             _removeThings.Clear();
@@ -973,7 +1224,7 @@ namespace DuckGame
                 {
                     RegisterObject(addThing);
                     _bigList.Add(addThing);
-                    _dynamicSnapshots.Remove(typeof(Thing));
+                    InvalidateDynamicSnapshot(TypeId<Thing>.Id);
                 }
                 addThing.level = Level.current;
                 if (addThing is IDontMove && _useTree)
@@ -990,23 +1241,48 @@ namespace DuckGame
 
         private void addItem(MultiMap<Type, Thing, HashSet<Thing>> list, Thing obj)
         {
-            foreach (Type key in Editor.AllBaseTypes[obj.GetType()])
+            Type objType = obj.GetType();
+            List<Type> baseTypes = Editor.AllBaseTypes[objType];
+            bool isDynamic = list == _objectsByType;
+            int[] baseIds = GetBaseTypeIdsOnly(objType);
+            for (int i = 0; i < baseTypes.Count; i++)
             {
+                Type key = baseTypes[i];
                 list.Add(key, obj);
                 _allObjectsByType.Add(key, obj);
-                if (list == _objectsByType)
-                    _dynamicSnapshots.Remove(key);
+                int id = baseIds[i];
+                if (isDynamic)
+                    InvalidateDynamicSnapshot(id);
+                else
+                {
+                    if (id >= _hasStaticByType.Length)
+                    {
+                        int newLen = _hasStaticByType.Length;
+                        while (newLen <= id)
+                            newLen *= 2;
+                        Array.Resize(ref _hasStaticByType, newLen);
+                    }
+                    _hasStaticByType[id] = true;
+                }
             }
         }
 
         private void removeItem(MultiMap<Type, Thing, HashSet<Thing>> list, Thing obj)
         {
-            foreach (Type key in Editor.AllBaseTypes[obj.GetType()])
+            Type objType = obj.GetType();
+            List<Type> baseTypes = Editor.AllBaseTypes[objType];
+            bool isDynamic = list == _objectsByType;
+            int[] baseIds = GetBaseTypeIdsOnly(objType);
+            for (int i = 0; i < baseTypes.Count; i++)
             {
+                Type key = baseTypes[i];
                 list.Remove(key, obj);
                 _allObjectsByType.Remove(key, obj);
-                if (list == _objectsByType)
-                    _dynamicSnapshots.Remove(key);
+                int id = baseIds[i];
+                if (isDynamic)
+                    InvalidateDynamicSnapshot(id);
+                else if ((uint)id < (uint)_hasStaticByType.Length)
+                    _hasStaticByType[id] = _staticObjectsByType.ContainsKey(key);
             }
         }
 

@@ -834,19 +834,24 @@ namespace DuckGame
                     if (_core.nextLevel != null)
                         break;
                 }
-                occasionalupdatethings = new List<Thing>(occasionalupdatethingspending);
-                occasionalupdatethingspending.Clear();
-                foreach (Thing update in occasionalupdatethings)
+                if (occasionalupdatethingspending.Count > 0)
                 {
-                    if (update.active && update.level != null)
-                        update.DoUpdate();
-                    if (_core.nextLevel != null)
-                        break;
+                    occasionalupdatethings.Clear();
+                    occasionalupdatethings.AddRange(occasionalupdatethingspending);
+                    occasionalupdatethingspending.Clear();
+                    for (int i = 0; i < occasionalupdatethings.Count; i++)
+                    {
+                        Thing update = occasionalupdatethings[i];
+                        if (update.active && update.level != null)
+                            update.DoUpdate();
+                        if (_core.nextLevel != null)
+                            break;
+                    }
+                    occasionalupdatethings.Clear();
                 }
                 foreach (Thing thing5 in thing1)
                     (thing5 as IComplexUpdate).OnPostUpdate();
             }
-            occasionalupdatethings.Clear();
             //occasionalupdatethingspending.Clear();
         }
 
@@ -865,6 +870,7 @@ namespace DuckGame
         }
         public RenderTarget2D rd2;
         public List<FullscreenMaterial> fullscreenShaders = new List<FullscreenMaterial>();
+        private readonly List<FullscreenMaterial> _activeFS = new List<FullscreenMaterial>();
         public static void AddFullscreenMaterial(FullscreenMaterial material)
         {
             current.fullscreenShaders.Add(material);
@@ -883,8 +889,8 @@ namespace DuckGame
             bool currentlyShadering = false;
 
             bool cameraD = false;
-            List<FluidPuddle> lavaPuddles = new List<FluidPuddle>();
-            List<FullscreenMaterial> activeFS = new List<FullscreenMaterial>();
+            List<FullscreenMaterial> activeFS = _activeFS;
+            activeFS.Clear();
             if (fullscreenShaders.Count > 0)
             {
                 fullscreenShaders.RemoveAll(item => item.removed);
@@ -1679,8 +1685,10 @@ namespace DuckGame
 
         public T NearestThingFilter<T>(Vec2 point, Predicate<Thing> filter, float maxDistance) // IMPROVEME Yea this just checks an ok sized area instead of being related to the maxdistance ¯\_(ツ)_/¯
         {
+            QuadTreeObjectList.TypeCellGrid grid = _things.GetGrid(TypeId<T>.Id);
+            if (grid == null)
+                return default(T);
             maxDistance *= maxDistance;
-            int hashcode = typeof(T).GetHashCode();
 
             Thing thing1 = null;
             float num = float.MaxValue;
@@ -1690,20 +1698,21 @@ namespace DuckGame
             {
                 for (int y = -1; y < 2; y++)
                 {
-                    if (_things.Buckets.TryGetValue(new Vec2(positionx + x, positiony + y), out Dictionary<int, List<Thing>> output))
+                    QuadTreeObjectList.CellList cell = grid.Get(positionx + x, positiony + y);
+                    if (cell != null)
                     {
-                        if (output.TryGetValue(hashcode, out List<Thing> output2))
+                        QuadTreeObjectList.ThingSlot[] items = cell.Items;
+                        int count = cell.Count;
+                        for (int i = 0; i < count; i++)
                         {
-                            foreach (Thing thing2 in output2)
+                            Thing thing2 = items[i].Item;
+                            if (!thing2.removeFromLevel)
                             {
-                                if (!thing2.removeFromLevel)
+                                float lengthSq = (point - thing2.position).lengthSq;
+                                if (lengthSq < num && lengthSq < maxDistance && filter(thing2))
                                 {
-                                    float lengthSq = (point - thing2.position).lengthSq;
-                                    if (lengthSq < num && lengthSq < maxDistance && filter(thing2))
-                                    {
-                                        num = lengthSq;
-                                        thing1 = thing2;
-                                    }
+                                    num = lengthSq;
+                                    thing1 = thing2;
                                 }
                             }
                         }
@@ -1714,8 +1723,10 @@ namespace DuckGame
         }
         public T NearestThing<T>(Vec2 point, float maxDistance) // IMPROVEME Yea this just checks an ok sized area instead of being related to the maxdistance ¯\_(ツ)_/¯
         {
+            QuadTreeObjectList.TypeCellGrid grid = _things.GetGrid(TypeId<T>.Id);
+            if (grid == null)
+                return default(T);
             maxDistance *= maxDistance;
-            int hashcode = typeof(T).GetHashCode();
             Thing thing1 = null;
             float num = float.MaxValue;
             int positionx = (int)((point.x + QuadTreeObjectList.offset) / QuadTreeObjectList.cellsize);
@@ -1724,20 +1735,21 @@ namespace DuckGame
             {
                 for (int y = -1; y < 2; y++)
                 {
-                    if (_things.Buckets.TryGetValue(new Vec2(positionx + x, positiony + y), out Dictionary<int, List<Thing>> output))
+                    QuadTreeObjectList.CellList cell = grid.Get(positionx + x, positiony + y);
+                    if (cell != null)
                     {
-                        if (output.TryGetValue(hashcode, out List<Thing> output2))
+                        QuadTreeObjectList.ThingSlot[] items = cell.Items;
+                        int count = cell.Count;
+                        for (int i = 0; i < count; i++)
                         {
-                            foreach (Thing thing2 in output2)
+                            Thing thing2 = items[i].Item;
+                            if (!thing2.removeFromLevel)
                             {
-                                if (!thing2.removeFromLevel)
+                                float lengthSq = (point - thing2.position).lengthSq;
+                                if (lengthSq < num && lengthSq < maxDistance)
                                 {
-                                    float lengthSq = (point - thing2.position).lengthSq;
-                                    if (lengthSq < num && lengthSq < maxDistance)
-                                    {
-                                        num = lengthSq;
-                                        thing1 = thing2;
-                                    }
+                                    num = lengthSq;
+                                    thing1 = thing2;
                                 }
                             }
                         }
@@ -1748,8 +1760,10 @@ namespace DuckGame
         }
         public T NearestThing<T>(Vec2 point, float maxDistance, Thing ignore) // IMPROVEME Yea this just checks an ok sized area instead of being related to the maxdistance ¯\_(ツ)_/¯
         {
+            QuadTreeObjectList.TypeCellGrid grid = _things.GetGrid(TypeId<T>.Id);
+            if (grid == null)
+                return default(T);
             maxDistance *= maxDistance;
-            int hashcode = typeof(T).GetHashCode();
             Thing thing1 = null;
             float num = float.MaxValue;
             int positionx = (int)((point.x + QuadTreeObjectList.offset) / QuadTreeObjectList.cellsize);
@@ -1758,20 +1772,21 @@ namespace DuckGame
             {
                 for (int y = -1; y < 2; y++)
                 {
-                    if (_things.Buckets.TryGetValue(new Vec2(positionx + x, positiony + y), out Dictionary<int, List<Thing>> output))
+                    QuadTreeObjectList.CellList cell = grid.Get(positionx + x, positiony + y);
+                    if (cell != null)
                     {
-                        if (output.TryGetValue(hashcode, out List<Thing> output2))
+                        QuadTreeObjectList.ThingSlot[] items = cell.Items;
+                        int count = cell.Count;
+                        for (int i = 0; i < count; i++)
                         {
-                            foreach (Thing thing2 in output2)
+                            Thing thing2 = items[i].Item;
+                            if (!thing2.removeFromLevel)
                             {
-                                if (!thing2.removeFromLevel)
+                                float lengthSq = (point - thing2.position).lengthSq;
+                                if (thing2 != ignore && lengthSq < num && lengthSq < maxDistance)
                                 {
-                                    float lengthSq = (point - thing2.position).lengthSq;
-                                    if (thing2 != ignore && lengthSq < num && lengthSq < maxDistance)
-                                    {
-                                        num = lengthSq;
-                                        thing1 = thing2;
-                                    }
+                                    num = lengthSq;
+                                    thing1 = thing2;
                                 }
                             }
                         }
@@ -1787,7 +1802,7 @@ namespace DuckGame
         {
             List<Thing> candidates = _circleCandidates;
             candidates.Clear();
-            things.GetThingsInto(p1, radius * 2, radius * 2, typeof(T), candidates);
+            things.GetThingsInto(p1, radius * 2, radius * 2, TypeId<T>.Id, candidates);
             for (int i = 0; i < candidates.Count; i++)
             {
                 Thing thing = candidates[i];
@@ -1817,7 +1832,7 @@ namespace DuckGame
             List<T> outList1 = new List<T>();
             List<Thing> candidates = _circleCandidates;
             candidates.Clear();
-            things.GetThingsInto(p1, radius * 2, radius * 2, typeof(T), candidates);
+            things.GetThingsInto(p1, radius * 2, radius * 2, TypeId<T>.Id, candidates);
             for (int i = 0; i < candidates.Count; i++)
             {
                 Thing thing = candidates[i];
@@ -1832,12 +1847,13 @@ namespace DuckGame
 
             List<object> nextCollisionList = GetNextCollisionList();
             Type key = typeof(T);
-            foreach (Thing dynamicObject in _things.GetDynamicObjects(key))
+            int typeId = TypeId<T>.Id;
+            foreach (Thing dynamicObject in _things.GetDynamicObjects(typeId, key))
             {
                 if (!dynamicObject.removeFromLevel && Collision.Circle(p1, radius, dynamicObject))
                     nextCollisionList.Add(dynamicObject);
             }
-            if (_things.HasStaticObjects(key))
+            if (_things.HasStaticObjects(typeId))
                 _things.quadTree.CheckCircleAll<T>(p1, radius, nextCollisionList);
             return nextCollisionList.AsEnumerable<object>().Cast<T>();
         }
@@ -1845,13 +1861,6 @@ namespace DuckGame
         public T CollisionRectFilter<T>(Vec2 p1, Vec2 p2, Predicate<T> filter)
         {
             Type key = typeof(T);
-            //System.Type key = typeof(T);
-            //foreach (Thing dynamicObject in _things.GetDynamicObjects(key))
-            //{
-            //    if (!dynamicObject.removeFromLevel && Collision.Rect(p1, p2, dynamicObject) && filter((T)(object)dynamicObject))
-            //        return (T)(object)dynamicObject;
-            //}
-            //return _things.HasStaticObjects(key) ? _things.quadTree.CheckRectangleFilter<T>(p1, p2, filter) : default(T);
             foreach (Thing thing in things.CollisionRectAll(p1, p2, key))
             {
                 if (!thing.removeFromLevel && Collision.Rect(p1, p2, thing) && filter((T)(object)thing))
@@ -1864,40 +1873,27 @@ namespace DuckGame
 
         public T CollisionRect<T>(Vec2 p1, Vec2 p2, Thing ignore)
         {
-            //System.Type key = typeof(T);
-            //foreach (Thing dynamicObject in _things.GetDynamicObjects(key))
-            //{
-            //    if (!dynamicObject.removeFromLevel && dynamicObject != ignore && Collision.Rect(p1, p2, dynamicObject))
-            //        return (T)(object)dynamicObject;
-            //}
-            //return _things.HasStaticObjects(key) ? _things.quadTree.CheckRectangle<T>(p1, p2, ignore) : default(T);
-            Thing thing = things.CollisionRectFirst(p1, p2, typeof(T), ignore);
+            Thing thing = things.CollisionRectFirst(p1, p2, TypeId<T>.Id, ignore);
             return thing == null ? default(T) : (T)(object)thing;
         }
 
         public T CollisionRect<T>(Vec2 p1, Vec2 p2)
         {
-            Thing thing = things.CollisionRectFirst(p1, p2, typeof(T), null);
+            Thing thing = things.CollisionRectFirst(p1, p2, TypeId<T>.Id, null);
             return thing == null ? default(T) : (T)(object)thing;
-            //System.Type key = typeof(T);
-            //foreach (Thing dynamicObject in _things.GetDynamicObjects(key))
-            //{
-            //    if (!dynamicObject.removeFromLevel && Collision.Rect(p1, p2, dynamicObject))
-            //        return (T)(object)dynamicObject;
-            //}
-            //return _things.HasStaticObjects(key) ? _things.quadTree.CheckRectangle<T>(p1, p2) : default(T);
         }
         //GetThings
         public List<T> CollisionRectAll<T>(Vec2 p1, Vec2 p2, List<T> outList) // old DG
         {
             List<T> outList1 = outList == null ? new List<T>() : outList;
             Type key = typeof(T);
-            foreach (Thing dynamicObject in _things.GetDynamicObjects(key))
+            int typeId = TypeId<T>.Id;
+            foreach (Thing dynamicObject in _things.GetDynamicObjects(typeId, key))
             {
                 if (!dynamicObject.removeFromLevel && Collision.Rect(p1, p2, dynamicObject))
                     outList1.Add((T)(object)dynamicObject);
             }
-            if (_things.HasStaticObjects(key))
+            if (_things.HasStaticObjects(typeId))
                 _things.quadTree.CheckRectangleAll(p1, p2, outList1);
             return outList1;
         }
@@ -1905,51 +1901,38 @@ namespace DuckGame
         {
             List<T> list = (outList == null) ? new List<T>() : outList;
             Type t = typeof(T);
-            foreach (Thing thing in _things.GetDynamicObjects(t))
+            int typeId = TypeId<T>.Id;
+            foreach (Thing thing in _things.GetDynamicObjects(typeId, t))
             {
                 if (!thing.removeFromLevel && Collision.Rect(p1, p2, thing))
                 {
                     list.Add((T)((object)thing));
                 }
             }
-            if (_things.HasStaticObjects(t))
+            if (_things.HasStaticObjects(typeId))
             {
                 _things.quadTree.CheckRectangleAll<T>(p1, p2, list);
             }
             return list;
         }
-        private readonly List<Thing> _rectCandidates = new List<Thing>(256);
 
         public List<T> CollisionRectAllDan<T>(Vec2 p1, Vec2 p2, List<T> outList)
         {
             List<T> outList1 = outList == null ? new List<T>() : outList;
-            List<Thing> candidates = _rectCandidates;
-            candidates.Clear();
-            things.CollisionRectAll(p1, p2, typeof(T), candidates);
-            for (int i = 0; i < candidates.Count; i++)
-                outList1.Add((T)(object)candidates[i]);
-            candidates.Clear();
-            //bool flag2 = !t.removeFromLevel && Collision.Rect(p1, p2, t);
-            //System.Type key = typeof(T);
-            //foreach (Thing dynamicObject in _things.GetDynamicObjects(key))
-            //{
-            //    if (!dynamicObject.removeFromLevel && Collision.Rect(p1, p2, dynamicObject))
-            //        outList1.Add((T)(object)dynamicObject);
-            //}
-            //if (_things.HasStaticObjects(key))
-            //    _things.quadTree.CheckRectangleAll<T>(p1, p2, outList1);
+            things.CollisionRectAll(p1, p2, TypeId<T>.Id, outList1);
             return outList1;
         }
 
         public T CollisionLine<T>(Vec2 p1, Vec2 p2, Thing ignore)
         {
             Type key = typeof(T);
-            foreach (Thing dynamicObject in _things.GetDynamicObjects(key))
+            int typeId = TypeId<T>.Id;
+            foreach (Thing dynamicObject in _things.GetDynamicObjects(typeId, key))
             {
                 if (!dynamicObject.removeFromLevel && dynamicObject != ignore && Collision.Line(p1, p2, dynamicObject))
                     return (T)(object)dynamicObject;
             }
-            return _things.HasStaticObjects(key) ? _things.quadTree.CheckLine<T>(p1, p2, ignore) : default(T);
+            return _things.HasStaticObjects(typeId) ? _things.quadTree.CheckLine<T>(p1, p2, ignore) : default(T);
         }
 
         public T CollisionLine<T>(Vec2 p1, Vec2 p2)
@@ -1959,20 +1942,21 @@ namespace DuckGame
             {
                 return current.OldCollisionLine<T>(p1, p2);
             }
-            Thing hit = things.CollisionLineFirst(p1, p2, typeof(T));
+            Thing hit = things.CollisionLineFirst(p1, p2, TypeId<T>.Id);
             return hit == null ? default(T) : (T)(object)hit;
         }
         public T OldCollisionLine<T>(Vec2 p1, Vec2 p2)
         {
             Type t = typeof(T);
-            foreach (Thing thing in _things.GetDynamicObjects(t))
+            int typeId = TypeId<T>.Id;
+            foreach (Thing thing in _things.GetDynamicObjects(typeId, t))
             {
                 if (!thing.removeFromLevel && Collision.Line(p1, p2, thing))
                 {
                     return (T)((object)thing);
                 }
             }
-            if (_things.HasStaticObjects(t))
+            if (_things.HasStaticObjects(typeId))
             {
                 return _things.quadTree.CheckLine<T>(p1, p2);
             }
@@ -1984,7 +1968,8 @@ namespace DuckGame
         {
             position = new Vec2(0f, 0f);
             Type key = typeof(T);
-            foreach (Thing dynamicObject in _things.GetDynamicObjects(key))
+            int typeId = TypeId<T>.Id;
+            foreach (Thing dynamicObject in _things.GetDynamicObjects(typeId, key))
             {
                 if (!dynamicObject.removeFromLevel && dynamicObject != ignore)
                 {
@@ -1996,15 +1981,16 @@ namespace DuckGame
                     }
                 }
             }
-            return _things.HasStaticObjects(key) ? _things.quadTree.CheckLinePoint<T>(p1, p2, out position, ignore) : default(T);
+            return _things.HasStaticObjects(typeId) ? _things.quadTree.CheckLinePoint<T>(p1, p2, out position, ignore) : default(T);
         }
 
         public T CollisionLine<T>(Vec2 p1, Vec2 p2, out Vec2 position)
         {
             position = new Vec2(0f, 0f);
             Type key = typeof(T);
+            int typeId = TypeId<T>.Id;
 
-            foreach (Thing dynamicObject in _things.GetDynamicObjects(key))
+            foreach (Thing dynamicObject in _things.GetDynamicObjects(typeId, key))
             {
                 if (!dynamicObject.removeFromLevel)
                 {
@@ -2016,7 +2002,7 @@ namespace DuckGame
                     }
                 }
             }
-            return _things.HasStaticObjects(key) ? _things.quadTree.CheckLinePoint<T>(p1, p2, out position) : default(T);
+            return _things.HasStaticObjects(typeId) ? _things.quadTree.CheckLinePoint<T>(p1, p2, out position) : default(T);
         }
 
         public IEnumerable<T> CollisionLineAll<T>(Vec2 p1, Vec2 p2)
@@ -2029,22 +2015,12 @@ namespace DuckGame
                     nextCollisionList.Add(thing);
             }
             return nextCollisionList.Cast<T>();
-            //foreach (Thing dynamicObject in _things.GetDynamicObjects(key))
-            //{
-            //    if (!dynamicObject.removeFromLevel && Collision.Line(p1, p2, dynamicObject))
-            //        nextCollisionList.Add(dynamicObject);
-            //}
-            //if (_things.HasStaticObjects(key))
-            //{
-            //    List<T> source = _things.quadTree.CheckLineAll<T>(p1, p2);
-            //    nextCollisionList.AddRange(source.Cast<object>());
-            //}
-            //return nextCollisionList.AsEnumerable().Cast<T>();
         }
 
         public T CollisionPoint<T>(Vec2 point, Thing ignore, Layer layer)
         {
             Type key = typeof(T);
+            int typeId = TypeId<T>.Id;
             if (key == typeof(Thing))
             {
                 foreach (Thing thing in _things)
@@ -2053,17 +2029,18 @@ namespace DuckGame
                         return (T)(object)thing;
                 }
             }
-            foreach (Thing dynamicObject in _things.GetDynamicObjects(key))
+            foreach (Thing dynamicObject in _things.GetDynamicObjects(typeId, key))
             {
                 if (!dynamicObject.removeFromLevel && dynamicObject != ignore && Collision.Point(point, dynamicObject) && (layer == null || layer == dynamicObject.layer))
                     return (T)(object)dynamicObject;
             }
-            return _things.HasStaticObjects(key) ? _things.quadTree.CheckPoint<T>(point, ignore, layer) : default(T);
+            return _things.HasStaticObjects(typeId) ? _things.quadTree.CheckPoint<T>(point, ignore, layer) : default(T);
         }
 
         public T CollisionPoint<T>(Vec2 point, Thing ignore)
         {
             Type key = typeof(T);
+            int typeId = TypeId<T>.Id;
             if (key == typeof(Thing))
             {
                 foreach (Thing thing in _things)
@@ -2072,12 +2049,12 @@ namespace DuckGame
                         return (T)(object)thing;
                 }
             }
-            foreach (Thing dynamicObject in _things.GetDynamicObjects(key))
+            foreach (Thing dynamicObject in _things.GetDynamicObjects(typeId, key))
             {
                 if (!dynamicObject.removeFromLevel && dynamicObject != ignore && Collision.Point(point, dynamicObject))
                     return (T)(object)dynamicObject;
             }
-            return _things.HasStaticObjects(key) ? _things.quadTree.CheckPoint<T>(point, ignore) : default(T);
+            return _things.HasStaticObjects(typeId) ? _things.quadTree.CheckPoint<T>(point, ignore) : default(T);
         }
 
         public Thing CollisionPoint(Type pType, Vec2 point, Thing ignore)
@@ -2098,37 +2075,23 @@ namespace DuckGame
             return _things.HasStaticObjects(pType) ? _things.quadTree.CheckPoint(pType, point, ignore) : null;
         }
 
-        //public T CollisionPoint<T>(Vec2 point)
-        //{
-        //    System.Type key = typeof(T);
-        //    if (key == typeof(Thing))
-        //    {
-        //        foreach (Thing thing in _things)
-        //        {
-        //            if (!thing.removeFromLevel && Collision.Point(point, thing))
-        //                return (T)(object)thing;
-        //        }
-        //    }
-        //    foreach (Thing dynamicObject in _things.GetDynamicObjects(key))
-        //    {
-        //        if (!dynamicObject.removeFromLevel && Collision.Point(point, dynamicObject))
-        //            return (T)(object)dynamicObject;
-        //    }
-        //    return _things.HasStaticObjects(key) ? _things.quadTree.CheckPoint<T>(point) : default(T);
-        //}
         public T CollisionPoint<T>(Vec2 point) => CollisionPointFast<T>(point);
         public T CollisionPointFast<T>(Vec2 point)
         {
-            List<Thing> t = things.CollisionPointAllFast(point, typeof(T));
-            for (int i = 0; i < t.Count; i++)
+            QuadTreeObjectList.CellList cell = things.CollisionPointCell(point, TypeId<T>.Id);
+            if (cell == null)
+                return default(T);
+            QuadTreeObjectList.ThingSlot[] items = cell.Items;
+            int count = cell.Count;
+            for (int i = 0; i < count; i++)
             {
-                Thing thing = t[i];
+                Thing thing = items[i].Item;
                 if (!thing.removeFromLevel && Collision.Point(point, thing))
                     return (T)(object)thing;
             }
             return default(T);
         }
-        public T QuadTreePointFilter<T>(Vec2 point, Func<Thing, bool> pFilter) => _things.HasStaticObjects(typeof(T)) ? _things.quadTree.CheckPointFilter<T>(point, pFilter) : default(T);
+        public T QuadTreePointFilter<T>(Vec2 point, Func<Thing, bool> pFilter) => _things.HasStaticObjects(TypeId<T>.Id) ? _things.quadTree.CheckPointFilter<T>(point, pFilter) : default(T);
 
         public Thing CollisionPoint(Vec2 point, Type t, Thing ignore, Layer layer)
         {
@@ -2187,6 +2150,7 @@ namespace DuckGame
         public T CollisionPointPlacementLayer<T>(Vec2 point, Thing ignore = null, Layer layer = null)
         {
             Type key = typeof(T);
+            int typeId = TypeId<T>.Id;
             if (key == typeof(Thing))
             {
                 foreach (Thing thing in _things)
@@ -2195,17 +2159,18 @@ namespace DuckGame
                         return (T)(object)thing;
                 }
             }
-            foreach (Thing dynamicObject in _things.GetDynamicObjects(key))
+            foreach (Thing dynamicObject in _things.GetDynamicObjects(typeId, key))
             {
                 if (!dynamicObject.removeFromLevel && dynamicObject != ignore && Collision.Point(point, dynamicObject) && (layer == null || layer == dynamicObject.placementLayer))
                     return (T)(object)dynamicObject;
             }
-            return _things.HasStaticObjects(key) ? _things.quadTree.CheckPointPlacementLayer<T>(point, ignore, layer) : default(T);
+            return _things.HasStaticObjects(typeId) ? _things.quadTree.CheckPointPlacementLayer<T>(point, ignore, layer) : default(T);
         }
 
         public T CollisionPointFilter<T>(Vec2 point, Predicate<Thing> filter)
         {
             Type key = typeof(T);
+            int typeId = TypeId<T>.Id;
             if (key == typeof(Thing))
             {
                 foreach (Thing thing in _things)
@@ -2214,24 +2179,25 @@ namespace DuckGame
                         return (T)(object)thing;
                 }
             }
-            foreach (Thing dynamicObject in _things.GetDynamicObjects(key))
+            foreach (Thing dynamicObject in _things.GetDynamicObjects(typeId, key))
             {
                 if (!dynamicObject.removeFromLevel && filter(dynamicObject) && Collision.Point(point, dynamicObject))
                     return (T)(object)dynamicObject;
             }
-            return _things.HasStaticObjects(key) ? _things.quadTree.CheckPointFilter<T>(point, filter) : default(T);
+            return _things.HasStaticObjects(typeId) ? _things.quadTree.CheckPointFilter<T>(point, filter) : default(T);
         }
 
         public IEnumerable<T> CollisionPointAll<T>(Vec2 point, Layer layer)
         {
             List<object> nextCollisionList = GetNextCollisionList();
             Type key = typeof(T);
-            foreach (Thing dynamicObject in _things.GetDynamicObjects(key))
+            int typeId = TypeId<T>.Id;
+            foreach (Thing dynamicObject in _things.GetDynamicObjects(typeId, key))
             {
                 if (!dynamicObject.removeFromLevel && Collision.Point(point, dynamicObject) && (layer == null || layer == dynamicObject.layer))
                     nextCollisionList.Add(dynamicObject);
             }
-            if (_things.HasStaticObjects(key))
+            if (_things.HasStaticObjects(typeId))
             {
                 T obj = _things.quadTree.CheckPoint<T>(point, null, layer);
                 if (obj != null)
@@ -2240,32 +2206,20 @@ namespace DuckGame
             return nextCollisionList.AsEnumerable().Cast<T>();
         }
 
-        //public IEnumerable<T> CollisionPointAll<T>(Vec2 point)
-        //{
-        //    List<object> nextCollisionList = Level.GetNextCollisionList();
-        //    System.Type key = typeof(T);
-        //    foreach (Thing dynamicObject in _things.GetDynamicObjects(key))
-        //    {
-        //        if (!dynamicObject.removeFromLevel && Collision.Point(point, dynamicObject))
-        //            nextCollisionList.Add(dynamicObject);
-        //    }
-        //    if (_things.HasStaticObjects(key))
-        //    {
-        //        T obj = _things.quadTree.CheckPoint<T>(point);
-        //        if (obj != null)
-        //            nextCollisionList.Add(obj);
-        //    }
-        //    return nextCollisionList.AsEnumerable<object>().Cast<T>();
-        //}
         public IEnumerable<T> CollisionPointAll<T>(Vec2 point)
         {
             List<object> nextCollisionList = GetNextCollisionList();
-            List<Thing> cell = things.CollisionPointAllFast(point, typeof(T));
-            for (int i = 0; i < cell.Count; i++)
+            QuadTreeObjectList.CellList cell = things.CollisionPointCell(point, TypeId<T>.Id);
+            if (cell != null)
             {
-                Thing thing = cell[i];
-                if (!thing.removeFromLevel && Collision.Point(point, thing))
-                    nextCollisionList.Add(thing);
+                QuadTreeObjectList.ThingSlot[] items = cell.Items;
+                int count = cell.Count;
+                for (int i = 0; i < count; i++)
+                {
+                    Thing thing = items[i].Item;
+                    if (!thing.removeFromLevel && Collision.Point(point, thing))
+                        nextCollisionList.Add(thing);
+                }
             }
             return nextCollisionList.AsEnumerable().Cast<T>();
         }
@@ -2273,14 +2227,15 @@ namespace DuckGame
         {
             List<object> list = Level.GetNextCollisionList();
             Type t = typeof(T);
-            foreach (Thing thing in this._things.GetDynamicObjects(t))
+            int typeId = TypeId<T>.Id;
+            foreach (Thing thing in this._things.GetDynamicObjects(typeId, t))
             {
                 if (!thing.removeFromLevel && Collision.Point(point, thing))
                 {
                     list.Add(thing);
                 }
             }
-            if (this._things.HasStaticObjects(t))
+            if (this._things.HasStaticObjects(typeId))
             {
                 T thing2 = (T)((object)this._things.quadTree.CheckPoint<T>(point));
                 if (thing2 != null)
@@ -2290,33 +2245,19 @@ namespace DuckGame
             }
             return list.AsEnumerable<object>().Cast<T>();
         }
-        //public ICollection<Thing> CollisionPointAll(Vec2 point)
-        //{
-        //    if (Buckets.TryGetValue(new Vec2((int)((point.x + offset) / cellsize), (int)((point.y + offset) / cellsize)), out List<Thing> output))
-        //    {
-        //        return output;
-        //    }
-        //    return new List<Thing>();
-        //}
+
         public void CollisionBullet(Vec2 point, List<MaterialThing> output)
         {
-            //TODO: Re-optimize this code, this is currently DG's collision code because the code that uses the Bucket system makes certain bullet collisions
-            //work differently from vanilla, this is unoptimal because as with normal DG it checks every thing in the entire map and not just a sector like
-            //what we do with buckets so if someone can figure out a way to make it use buckets and work in vanilla go for it -Lucky
-            /*foreach (Thing thing in things.CollisionPointAll(point, typeof(MaterialThing)))
-            {
-                if (!thing.removeFromLevel && Collision.Point(point, thing))
-                    output.Add(thing as MaterialThing);
-            }*/
             Type t = typeof(MaterialThing);
-            foreach (Thing thing in _things.GetDynamicObjects(t))
+            int typeId = TypeId<MaterialThing>.Id;
+            foreach (Thing thing in _things.GetDynamicObjects(typeId, t))
             {
                 if (!thing.removeFromLevel && Collision.Point(point, thing))
                 {
                     output.Add(thing as MaterialThing);
                 }
             }
-            if (_things.HasStaticObjects(t))
+            if (_things.HasStaticObjects(typeId))
             {
                 MaterialThing thing2 = _things.quadTree.CheckPoint<MaterialThing>(point);
                 if (thing2 != null)
@@ -2330,34 +2271,108 @@ namespace DuckGame
         // The dynamic MaterialThings whose bounds touch the box around a and b (1 px margin), in the order
         // CollisionBullet enumerates them: CollisionBullet(point, output, candidates) gives the same result as
         // CollisionBullet(point, output) for any point in that box while no thing moves.
-        public void CollisionBulletCandidates(Vec2 a, Vec2 b, List<Thing> candidates)
+        internal void CollisionBulletCandidates(Vec2 a, Vec2 b, ref QuadTreeObjectList.MaterialThingSlot[] candidates, out int count)
         {
-            candidates.Clear();
-            float minX = Math.Min(a.x, b.x) - 1f;
-            float maxX = Math.Max(a.x, b.x) + 1f;
-            float minY = Math.Min(a.y, b.y) - 1f;
-            float maxY = Math.Max(a.y, b.y) + 1f;
-            foreach (Thing thing in _things.GetDynamicObjects(typeof(MaterialThing)))
+            float minX = (a.x < b.x ? a.x : b.x) - 1f;
+            float maxX = (a.x > b.x ? a.x : b.x) + 1f;
+            float minY = (a.y < b.y ? a.y : b.y) - 1f;
+            float maxY = (a.y > b.y ? a.y : b.y) + 1f;
+            Vec2 min = new Vec2(minX, minY);
+            Vec2 max = new Vec2(maxX, maxY);
+            Thing[] dynamicObjects = _things.GetDynamicObjects(TypeId<MaterialThing>.Id, typeof(MaterialThing));
+            QuadTreeObjectList.MaterialThingSlot[] dst = candidates;
+            int written = 0;
+            for (int i = 0; i < dynamicObjects.Length; i++)
             {
-                if (thing.right >= minX && thing.left <= maxX && thing.bottom >= minY && thing.top <= maxY)
-                    candidates.Add(thing);
+                Thing thing = dynamicObjects[i];
+                if (thing.OverlapsRect(min, max))
+                {
+                    if (written == dst.Length)
+                    {
+                        Array.Resize(ref dst, dst.Length * 2);
+                        candidates = dst;
+                    }
+                    dst[written++].Item = (MaterialThing)thing;
+                }
             }
+            count = written;
         }
 
-        public void CollisionBullet(Vec2 point, List<MaterialThing> output, List<Thing> candidates)
+        internal void CollisionBullet(
+            Vec2 point,
+            ref QuadTreeObjectList.MaterialThingSlot[] output,
+            out int outputCount,
+            QuadTreeObjectList.MaterialThingSlot[] candidates,
+            int candidateCount,
+            bool hasStaticMaterial,
+            Vec2 segMin,
+            Vec2 segMax,
+            ref QuadTree cachedLeaf,
+            ref QuadTreeObjectList.MaterialThingSlot[] staticCandidates,
+            ref int staticCandidateCount)
         {
-            for (int i = 0; i < candidates.Count; i++)
+            QuadTreeObjectList.MaterialThingSlot[] outBuf = output;
+            int outN = 0;
+            for (int i = 0; i < candidateCount; i++)
             {
-                Thing thing = candidates[i];
-                if (!thing.removeFromLevel && Collision.Point(point, thing))
-                    output.Add(thing as MaterialThing);
+                MaterialThing thing = candidates[i].Item;
+                if (!thing.removeFromLevel && thing.ContainsPoint(point))
+                {
+                    if (outN == outBuf.Length)
+                    {
+                        Array.Resize(ref outBuf, outBuf.Length * 2);
+                        output = outBuf;
+                    }
+                    outBuf[outN++].Item = thing;
+                }
             }
-            if (_things.HasStaticObjects(typeof(MaterialThing)))
+            if (!hasStaticMaterial)
             {
-                MaterialThing thing2 = _things.quadTree.CheckPoint<MaterialThing>(point);
-                if (thing2 != null)
-                    output.Add(thing2);
+                outputCount = outN;
+                return;
             }
+            if (cachedLeaf == null || !cachedLeaf.StrictlyContainsLeafPoint(point))
+            {
+                cachedLeaf = _things.quadTree.FindLeaf(point);
+                int sN = 0;
+                if (cachedLeaf != null)
+                {
+                    Thing[] items = cachedLeaf.LeafItems(TypeId<MaterialThing>.Id, typeof(MaterialThing));
+                    QuadTreeObjectList.MaterialThingSlot[] sBuf = staticCandidates;
+                    for (int i = 0; i < items.Length; i++)
+                    {
+                        Thing t = items[i];
+                        if (!t.removeFromLevel && t.OverlapsRect(segMin, segMax))
+                        {
+                            if (sN == sBuf.Length)
+                            {
+                                Array.Resize(ref sBuf, sBuf.Length * 2);
+                                staticCandidates = sBuf;
+                            }
+                            sBuf[sN++].Item = (MaterialThing)t;
+                        }
+                    }
+                }
+                staticCandidateCount = sN;
+            }
+            QuadTreeObjectList.MaterialThingSlot[] sItems = staticCandidates;
+            int sCount = staticCandidateCount;
+            for (int i = 0; i < sCount; i++)
+            {
+                MaterialThing t = sItems[i].Item;
+                if (!t.removeFromLevel && t.ContainsPoint(point))
+                {
+                    if (outN == outBuf.Length)
+                    {
+                        Array.Resize(ref outBuf, outBuf.Length * 2);
+                        output = outBuf;
+                    }
+                    outBuf[outN++].Item = t;
+                    outputCount = outN;
+                    return;
+                }
+            }
+            outputCount = outN;
         }
 
         public static T CheckRay<T>(Vec2 start, Vec2 end) => current.CollisionRay<T>(start, end);

@@ -1,8 +1,37 @@
-﻿using System.Collections;
+﻿using System;
+using System.Collections;
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 
 namespace DuckGame
 {
+    // Dense sequential integer IDs for System.Type, avoiding Dictionary<Type, ...> + RuntimeType.Equals
+    // and Type.GetHashCode() + GenericEqualityComparer<int>.Equals on hot collision queries under Mono AOT.
+    internal static class TypeIndex
+    {
+        private static readonly object Sync = new object();
+        private static readonly Dictionary<Type, int> Map = new Dictionary<Type, int>(256);
+        private static int _nextId;
+
+        public static int Get(Type type)
+        {
+            lock (Sync)
+            {
+                if (!Map.TryGetValue(type, out int id))
+                {
+                    id = _nextId++;
+                    Map[type] = id;
+                }
+                return id;
+            }
+        }
+    }
+
+    internal static class TypeId<T>
+    {
+        public static readonly int Id = TypeIndex.Get(typeof(T));
+    }
+
     public class ObjectListImmediate : IEnumerable<Thing>, IEnumerable
     {
         private HashSet<Thing> _emptyList = new HashSet<Thing>();
@@ -26,33 +55,51 @@ namespace DuckGame
             }
         }
 
-        // this[key] as an array in the set's enumeration order, kept until the list changes: the quad tree
-        // looks up and walks the same few sets for every bullet step and every point test.
-        private readonly Dictionary<System.Type, Thing[]> _items = new Dictionary<System.Type, Thing[]>();
-        private System.Type _lastKey;
-        private Thing[] _lastItems;
+        // this[key] as an array in the set's enumeration order, indexed by dense TypeIndex ID:
+        // avoids Dictionary<Type, ...> + RuntimeType.Equals in quadtree queries.
+        private Thing[][] _itemsByType = Array.Empty<Thing[]>();
 
-        public Thing[] Items(System.Type key)
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public Thing[] Items(int typeId, System.Type key)
         {
-            if (ReferenceEquals(key, _lastKey))
-                return _lastItems;
-            if (!_items.TryGetValue(key, out Thing[] items))
+            Thing[][] table = _itemsByType;
+            if ((uint)typeId < (uint)table.Length)
             {
-                HashSet<Thing> set = this[key];
+                Thing[] cached = table[typeId];
+                if (cached != null)
+                    return cached;
+            }
+            return BuildItems(typeId, key);
+        }
+
+        public Thing[] Items(System.Type key) => Items(TypeIndex.Get(key), key);
+
+        private Thing[] BuildItems(int typeId, System.Type key)
+        {
+            HashSet<Thing> set = this[key];
+            Thing[] items;
+            if (set.Count == 0)
+                items = Array.Empty<Thing>();
+            else
+            {
                 items = new Thing[set.Count];
                 set.CopyTo(items);
-                _items[key] = items;
             }
-            _lastKey = key;
-            _lastItems = items;
+            if (typeId >= _itemsByType.Length)
+            {
+                int newLen = _itemsByType.Length == 0 ? 64 : _itemsByType.Length;
+                while (newLen <= typeId)
+                    newLen *= 2;
+                Array.Resize(ref _itemsByType, newLen);
+            }
+            _itemsByType[typeId] = items;
             return items;
         }
 
         private void Changed()
         {
-            _items.Clear();
-            _lastKey = null;
-            _lastItems = null;
+            if (_itemsByType.Length > 0)
+                Array.Clear(_itemsByType, 0, _itemsByType.Length);
         }
 
         public int Count => _bigList.Count;

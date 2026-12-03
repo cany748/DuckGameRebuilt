@@ -137,14 +137,25 @@ namespace DuckGame
             return unlocks;
         }
 
+        private static readonly Dictionary<string, UnlockData> _unlocksById = new Dictionary<string, UnlockData>();
+        private static int _unlocksByIdCount = -1;
+
         public static UnlockData GetUnlock(string id)
         {
-            foreach (UnlockData allUnlock in _allUnlocks)
+            if (id == null)
+                return null;
+            if (_unlocksByIdCount != _allUnlocks.Count)
             {
-                if (allUnlock.id == id)
-                    return allUnlock;
+                _unlocksById.Clear();
+                for (int i = 0; i < _allUnlocks.Count; i++)
+                {
+                    UnlockData u = _allUnlocks[i];
+                    if (u.id != null && !_unlocksById.ContainsKey(u.id))
+                        _unlocksById[u.id] = u;
+                }
+                _unlocksByIdCount = _allUnlocks.Count;
             }
-            return null;
+            return _unlocksById.TryGetValue(id, out UnlockData found) ? found : null;
         }
 
         public static void Initialize()

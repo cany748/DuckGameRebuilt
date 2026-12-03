@@ -14,6 +14,8 @@ namespace DuckGame
 
         public static bool Line(Vec2 point1, Vec2 point2, Thing t)
         {
+            if (t.SegmentClearOf(point1, point2))
+                return false;
             double left = t.left;
             double top = t.top;
             double right = t.right;

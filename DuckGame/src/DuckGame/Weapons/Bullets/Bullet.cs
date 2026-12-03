@@ -49,8 +49,9 @@ namespace DuckGame
         public bool reboundOnce;
         private int _totalSteps;
         public List<MaterialThing> _currentlyImpacting = new List<MaterialThing>();
-        private static List<MaterialThing> bulletImpactList = new List<MaterialThing>();
-        private static List<Thing> bulletCandidates = new List<Thing>();
+        private static QuadTreeObjectList.MaterialThingSlot[] bulletImpactBuf = new QuadTreeObjectList.MaterialThingSlot[16];
+        private static QuadTreeObjectList.MaterialThingSlot[] bulletCandidates = new QuadTreeObjectList.MaterialThingSlot[32];
+        private static QuadTreeObjectList.MaterialThingSlot[] bulletStaticCandidates = new QuadTreeObjectList.MaterialThingSlot[32];
         private int hitsLogged;
         public Vec2 currentTravel;
         public bool renderedGhost;
@@ -256,31 +257,53 @@ namespace DuckGame
             Vec2 zero = Vec2.Zero;
             bool willBeStopped = false;
             reboundCalled = false;
-            // Nothing moves between steps until a step hits something or leaves a thing it was inside, so
-            // until then only the things around the whole stepped segment need testing.
-            bool useCandidates = _currentlyImpacting.Count == 0;
-            if (useCandidates)
-                Level.current.CollisionBulletCandidates(p1, p1 + travelDirNormalized * Math.Max(num1, 1), bulletCandidates);
+            // Nothing moves between steps until a step triggers a real hit/exit/impact callback, so keep
+            // testing only the dynamic/static things around the remaining stepped segment and refresh only
+            // after an actual callback (not when passing through ignored owner/holdObject).
+            Vec2 segmentEnd = p1 + travelDirNormalized * Math.Max(num1, 1);
+            Vec2 segMin = default;
+            Vec2 segMax = default;
+            bool candidatesDirty = true;
+            bool hasStaticMaterial = false;
+            QuadTree cachedLeaf = null;
+            int candidateCount = 0;
+            int staticCandidateCount = 0;
             do
             {
-                bulletImpactList.Clear();
                 --num1;
                 --_totalSteps;
-                if (useCandidates)
-                    Level.current.CollisionBullet(currentTravel, bulletImpactList, bulletCandidates);
-                else
-                    Level.current.CollisionBullet(currentTravel, bulletImpactList);
-                if (bulletImpactList.Count > 0 || _currentlyImpacting.Count > 0)
-                    useCandidates = false;
+                if (candidatesDirty)
+                {
+                    Level.current.CollisionBulletCandidates(currentTravel, segmentEnd, ref bulletCandidates, out candidateCount);
+                    segMin = new Vec2((currentTravel.x < segmentEnd.x ? currentTravel.x : segmentEnd.x) - 1f, (currentTravel.y < segmentEnd.y ? currentTravel.y : segmentEnd.y) - 1f);
+                    segMax = new Vec2((currentTravel.x > segmentEnd.x ? currentTravel.x : segmentEnd.x) + 1f, (currentTravel.y > segmentEnd.y ? currentTravel.y : segmentEnd.y) + 1f);
+                    hasStaticMaterial = Level.current.things.HasStaticObjects(TypeId<MaterialThing>.Id);
+                    cachedLeaf = null;
+                    staticCandidateCount = 0;
+                    candidatesDirty = false;
+                }
+                Level.current.CollisionBullet(currentTravel, ref bulletImpactBuf, out int impactCount, bulletCandidates, candidateCount, hasStaticMaterial, segMin, segMax, ref cachedLeaf, ref bulletStaticCandidates, ref staticCandidateCount);
                 if (!_tracer)
                 {
                     for (int index = 0; index < _currentlyImpacting.Count; ++index)
                     {
                         MaterialThing materialThing = _currentlyImpacting[index];
-                        if (!bulletImpactList.Contains(materialThing))
+                        bool stillImpacting = false;
+                        for (int bIdx = 0; bIdx < impactCount; ++bIdx)
+                        {
+                            if (ReferenceEquals(bulletImpactBuf[bIdx].Item, materialThing))
+                            {
+                                stillImpacting = true;
+                                break;
+                            }
+                        }
+                        if (!stillImpacting)
                         {
                             if (ammo.deadly)
+                            {
                                 materialThing.DoExitHit(this, currentTravel);
+                                candidatesDirty = true;
+                            }
                             _currentlyImpacting.RemoveAt(index);
                             --index;
                         }
@@ -289,9 +312,9 @@ namespace DuckGame
                 Duck owner = _owner as Duck;
                 for (int i = 0; i < 2; ++i)
                 {
-                    for (int index2 = 0; index2 < bulletImpactList.Count; ++index2)
+                    for (int index2 = 0; index2 < impactCount; ++index2)
                     {
-                        MaterialThing bulletImpact = bulletImpactList[index2];
+                        MaterialThing bulletImpact = bulletImpactBuf[index2].Item;
                         if (i == 1 == bulletImpact is IAmADuck && (bulletImpact != _owner && (!(_owner is Duck) || !(_owner as Duck).ExtendsTo(bulletImpact)) || ammo.immediatelyDeadly) && (owner == null || bulletImpact != owner.holdObject) && bulletImpact != _teleporter && (!(bulletImpact is Teleporter) || !_tracer && ammo.canTeleport) && (ammo.ownerSafety <= 0 || _travelTime / Maths.IncFrameTimer() >= ammo.ownerSafety || firedFrom == null || bulletImpact != firedFrom.owner))
                         {
                             bool shield = false;
@@ -313,6 +336,7 @@ namespace DuckGame
                                     if (ammo.deadly)
                                     {
                                         willBeStopped = bulletImpact.DoHit(this, currentTravel);
+                                        candidatesDirty = true;
                                         if (bulletImpact is Duck && (bulletImpact as Duck).dead && !(ammo is ATShrapnel) && trickshot)
                                         {
                                             ++Global.data.angleShots;
@@ -326,9 +350,15 @@ namespace DuckGame
                                         _physicalBullet.position = currentTravel;
                                         _physicalBullet.velocity = velocity;
                                         if (bulletImpact.isBlock || bulletImpact is IPlatform && travelDirNormalized.y > 0f)
+                                        {
                                             bulletImpact.SolidImpact(_physicalBullet, from);
+                                            candidatesDirty = true;
+                                        }
                                         else if (bulletImpact.thickness > ammo.penetration)
+                                        {
                                             bulletImpact.Impact(_physicalBullet, from, false);
+                                            candidatesDirty = true;
+                                        }
                                         velocity = _physicalBullet.velocity;
                                         willBeStopped = bulletImpact.thickness > ammo.penetration;
                                     }
@@ -341,13 +371,17 @@ namespace DuckGame
                                 }
                                 else willBeStopped = bulletImpact.thickness > ammo.penetration;
                                 OnCollide(currentTravel, bulletImpact, willBeStopped);
+                                candidatesDirty = true;
                                 _currentlyImpacting.Add(bulletImpact);
                                 if (bulletImpact.thickness > 1.5f && ammo.penetration >= bulletImpact.thickness)
                                 {
                                     _didPenetrate = true;
                                     position = currentTravel;
                                     if (isLocal)
+                                    {
                                         OnHit(false);
+                                        candidatesDirty = true;
+                                    }
                                 }
                             }
                             bool flag3 = reboundCalled;
