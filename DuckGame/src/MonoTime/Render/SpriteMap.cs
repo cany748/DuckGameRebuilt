@@ -329,10 +329,15 @@ namespace DuckGame
             _texture.currentObjectIndex = _globalIndex;
             if (w <= 0)
                 return;
-
+            Color col = alpha == 1f ? _color : _color * alpha;
+            SpriteEffects fx = flipH ? SpriteEffects.FlipHorizontally : (flipV ? SpriteEffects.FlipVertically : SpriteEffects.None);
+            if (!DGRSettings.UncappedFPS)
+            {
+                Graphics.Draw(_texture, position, new Rectangle?(_spriteBox), col, angle, center, scale, fx, depth);
+                return;
+            }
             LerpState.UpdateLerpState(new Interp.InterpState(position, angle), SkipIntraTick > 0 ? 1 : MonoMain.IntraTick, MonoMain.UpdateLerpState);
-
-            Graphics.Draw(_texture, LerpState.Position, new Rectangle?(_spriteBox), _color * alpha, LerpState.Angle, center, scale, flipH ? SpriteEffects.FlipHorizontally : (flipV ? SpriteEffects.FlipVertically : SpriteEffects.None), depth);
+            Graphics.Draw(_texture, LerpState.Position, new Rectangle?(_spriteBox), col, LerpState.Angle, center, scale, fx, depth);
         }
 
         public override void Draw(Rectangle r)
@@ -342,10 +347,15 @@ namespace DuckGame
             r.x += _spriteBox.x;
             r.y += _spriteBox.y;
             _texture.currentObjectIndex = _globalIndex;
-
+            Color col = alpha == 1f ? _color : _color * alpha;
+            SpriteEffects fx = _flipH ? SpriteEffects.FlipHorizontally : (_flipV ? SpriteEffects.FlipVertically : SpriteEffects.None);
+            if (!DGRSettings.UncappedFPS)
+            {
+                Graphics.Draw(_texture, position, new Rectangle?(r), col, angle, center, scale, fx, depth);
+                return;
+            }
             LerpState.UpdateLerpState(new Interp.InterpState(position, angle), SkipIntraTick > 0 ? 1 : MonoMain.IntraTick, MonoMain.UpdateLerpState);
-
-            Graphics.Draw(_texture, LerpState.Position, new Rectangle?(r), _color * alpha, LerpState.Angle, center, scale, _flipH ? SpriteEffects.FlipHorizontally : (_flipV ? SpriteEffects.FlipVertically : SpriteEffects.None), depth);
+            Graphics.Draw(_texture, LerpState.Position, new Rectangle?(r), col, LerpState.Angle, center, scale, fx, depth);
         }
 
         public void DrawWithoutUpdate()
@@ -355,10 +365,15 @@ namespace DuckGame
             _texture.currentObjectIndex = _globalIndex;
             if (w <= 0)
                 return;
-
+            Color col = alpha == 1f ? _color : _color * alpha;
+            SpriteEffects fx = flipH ? SpriteEffects.FlipHorizontally : (flipV ? SpriteEffects.FlipVertically : SpriteEffects.None);
+            if (!DGRSettings.UncappedFPS)
+            {
+                Graphics.Draw(_texture, position, new Rectangle?(_spriteBox), col, angle, center, scale, fx, depth);
+                return;
+            }
             LerpState.UpdateLerpState(new Interp.InterpState(position, angle), SkipIntraTick > 0 ? 1 : MonoMain.IntraTick, MonoMain.UpdateLerpState);
-
-            Graphics.Draw(_texture, LerpState.Position, new Rectangle?(_spriteBox), _color * alpha, LerpState.Angle, center, scale, flipH ? SpriteEffects.FlipHorizontally : (flipV ? SpriteEffects.FlipVertically : SpriteEffects.None), depth);
+            Graphics.Draw(_texture, LerpState.Position, new Rectangle?(_spriteBox), col, LerpState.Angle, center, scale, fx, depth);
         }
 
         public override void CheapDraw(bool flipH = false)

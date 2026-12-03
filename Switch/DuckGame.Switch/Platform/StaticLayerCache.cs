@@ -31,6 +31,8 @@ namespace DuckGame
             public Vec2 origin;
             public float depth;
             public readonly HashSet<Thing> dynamicThings = new HashSet<Thing>();
+            public QuadTreeObjectList.ThingSlot[] dynamicArray = Array.Empty<QuadTreeObjectList.ThingSlot>();
+            public int dynamicCount;
             public readonly List<Thing> staticThings = new List<Thing>();
         }
 
@@ -121,6 +123,7 @@ namespace DuckGame
             Graphics.screen.Begin(SpriteSortMode.FrontToBack, BlendState.AlphaBlend, SamplerState.PointClamp, DepthStencilState.None, RasterizerState.CullNone, null, camera.getMatrix());
             foreach (Thing thing in entry.staticThings)
             {
+                thing.currentlyDrawing = true;
                 thing.DoDraw();
                 Graphics.material = null;
             }
@@ -133,6 +136,20 @@ namespace DuckGame
 
             entry.origin = new Vec2(left, top);
             entry.depth = depth;
+            int dynCount = entry.dynamicThings.Count;
+            if (dynCount > entry.dynamicArray.Length)
+            {
+                int newLen = entry.dynamicArray.Length == 0 ? 32 : entry.dynamicArray.Length;
+                while (newLen < dynCount)
+                    newLen *= 2;
+                entry.dynamicArray = new QuadTreeObjectList.ThingSlot[newLen];
+            }
+            int di = 0;
+            foreach (Thing t in entry.dynamicThings)
+                entry.dynamicArray[di++].Item = t;
+            for (int j = di; j < entry.dynamicCount; j++)
+                entry.dynamicArray[j].Item = null;
+            entry.dynamicCount = di;
             entry.enabled = true;
         }
 
@@ -141,10 +158,17 @@ namespace DuckGame
         {
             if (!Applies(layer) || !Entries.TryGetValue(layer, out Entry entry) || !entry.enabled || entry.source != things)
                 return things;
-            foreach (Thing thing in entry.staticThings)
-                thing.currentlyDrawing = true;
             Graphics.Draw(entry.target, entry.origin, null, Color.White, 0f, Vec2.Zero, Vec2.One, SpriteEffects.None, (Depth)entry.depth);
             return entry.dynamicThings;
+        }
+
+        internal static QuadTreeObjectList.ThingSlot[] DrawArray(Layer layer, HashSet<Thing> things, DrawList sourceList, out int count)
+        {
+            if (!Applies(layer) || !Entries.TryGetValue(layer, out Entry entry) || !entry.enabled || entry.source != things)
+                return sourceList.GetTransparentArray(out count);
+            Graphics.Draw(entry.target, entry.origin, null, Color.White, 0f, Vec2.Zero, Vec2.One, SpriteEffects.None, (Depth)entry.depth);
+            count = entry.dynamicCount;
+            return entry.dynamicArray;
         }
     }
 }

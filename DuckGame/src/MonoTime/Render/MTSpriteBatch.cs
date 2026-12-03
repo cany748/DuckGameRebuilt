@@ -20,6 +20,10 @@ namespace DuckGame
         private MTEffect _simpleEffect;
         private readonly EffectParameter _matrixTransformSprite;
         private readonly EffectParameter _matrixTransformSimple;
+        private Effect _lastCustomEffect;
+        private EffectParameter _lastCustomMatrixTransform;
+        private EffectTechnique _lastCustomTech0;
+        private EffectTechnique _lastCustomTechSimple;
         private Matrix _matrix;
         private Rectangle _tempRect = new Rectangle(0f, 0f, 0f, 0f);
         private Vec2 _texCoordTL = new Vec2(0f, 0f);
@@ -191,8 +195,15 @@ namespace DuckGame
             }
             if (_effect == null)
                 return;
-            _effect.CurrentTechnique = !simple || _effect.Techniques.Count <= 1 || !(_effect.Techniques[1].Name == "BasicSimple") ? _effect.Techniques[0] : _effect.Techniques[1];
-            _effect.Parameters["MatrixTransform"]?.SetValue((Microsoft.Xna.Framework.Matrix)result);
+            if (!ReferenceEquals(_effect, _lastCustomEffect))
+            {
+                _lastCustomEffect = _effect;
+                _lastCustomMatrixTransform = _effect.Parameters["MatrixTransform"];
+                _lastCustomTech0 = _effect.Techniques[0];
+                _lastCustomTechSimple = _effect.Techniques.Count > 1 && _effect.Techniques[1].Name == "BasicSimple" ? _effect.Techniques[1] : _lastCustomTech0;
+            }
+            _effect.CurrentTechnique = simple ? _lastCustomTechSimple : _lastCustomTech0;
+            _lastCustomMatrixTransform?.SetValue((Microsoft.Xna.Framework.Matrix)result);
             _effect.CurrentTechnique.Passes[0].Apply();
         }
 
@@ -299,13 +310,8 @@ namespace DuckGame
           float depth)
         {
             //CheckValid(texture);
-            float z = texture.width * scale.x;
-            float w = texture.height * scale.y;
-            if (sourceRectangle.HasValue)
-            {
-                z = sourceRectangle.Value.width * scale.x;
-                w = sourceRectangle.Value.height * scale.y;
-            }
+            float z = sourceRectangle.HasValue ? sourceRectangle.Value.width * scale.x : texture.FastWidth() * scale.x;
+            float w = sourceRectangle.HasValue ? sourceRectangle.Value.height * scale.y : texture.FastHeight() * scale.y;
             DoDrawInternal(texture, new Vec4(position.x, position.y, z, w), sourceRectangle, color, rotation, origin * scale, effect, depth, true, null);
         }
 
@@ -322,13 +328,8 @@ namespace DuckGame
           Material fx)
         {
             //CheckValid(texture);
-            float z = texture.width * scale.x;
-            float w = texture.height * scale.y;
-            if (sourceRectangle.HasValue)
-            {
-                z = sourceRectangle.Value.width * scale.x;
-                w = sourceRectangle.Value.height * scale.y;
-            }
+            float z = sourceRectangle.HasValue ? sourceRectangle.Value.width * scale.x : texture.FastWidth() * scale.x;
+            float w = sourceRectangle.HasValue ? sourceRectangle.Value.height * scale.y : texture.FastHeight() * scale.y;
             DoDrawInternal(texture, new Vec4(position.x, position.y, z, w), sourceRectangle, color, rotation, origin * scale, effect, depth, true, fx);
         }
 
@@ -344,13 +345,8 @@ namespace DuckGame
           float depth)
         {
             //CheckValid(texture);
-            float z = texture.width * scale;
-            float w = texture.height * scale;
-            if (sourceRectangle.HasValue)
-            {
-                z = sourceRectangle.Value.width * scale;
-                w = sourceRectangle.Value.height * scale;
-            }
+            float z = sourceRectangle.HasValue ? sourceRectangle.Value.width * scale : texture.FastWidth() * scale;
+            float w = sourceRectangle.HasValue ? sourceRectangle.Value.height * scale : texture.FastHeight() * scale;
             DoDrawInternal(texture, new Vec4(position.x, position.y, z, w), sourceRectangle, color, rotation, origin * scale, effect, depth, true, null);
         }
 
@@ -454,22 +450,25 @@ namespace DuckGame
             {
                 _tempRect.x = 0f;
                 _tempRect.y = 0f;
-                _tempRect.width = texture.width;
-                _tempRect.height = texture.height;
+                _tempRect.width = texture.FastWidth();
+                _tempRect.height = texture.FastHeight();
             }
             if ((fx == null || fx.spsupport) && !texture.skipSpriteAtlas && texture.TryGetAtlasOffset(out Microsoft.Xna.Framework.Rectangle offset))
             {
+                Tex2D atlasTex = Content.SpriteAtlasTex2D;
+                float atlasW = atlasTex.FastWidth();
+                float atlasH = atlasTex.FastHeight();
                 batchItem.NormalTexture = texture;
                 batchItem.usingspriteatlas = true;
-                batchItem.Texture = Content.SpriteAtlasTex2D.Texbase;
+                batchItem.Texture = atlasTex.Texbase;
                 batchItem.Material = fx;
                 //offset
                 _tempRect.x += offset.Left;
                 _tempRect.y += offset.Top;
-                _texCoordTL.x = _tempRect.x / Content.SpriteAtlasTex2D.width + edgeBias;
-                _texCoordTL.y = _tempRect.y / Content.SpriteAtlasTex2D.height + edgeBias;
-                _texCoordBR.x = (_tempRect.x + _tempRect.width) / Content.SpriteAtlasTex2D.width - edgeBias;
-                _texCoordBR.y = (_tempRect.y + _tempRect.height) / Content.SpriteAtlasTex2D.height - edgeBias;
+                _texCoordTL.x = _tempRect.x / atlasW + edgeBias;
+                _texCoordTL.y = _tempRect.y / atlasH + edgeBias;
+                _texCoordBR.x = (_tempRect.x + _tempRect.width) / atlasW - edgeBias;
+                _texCoordBR.y = (_tempRect.y + _tempRect.height) / atlasH - edgeBias;
                 if ((effect & SpriteEffects.FlipVertically) != SpriteEffects.None)
                 {
                     float y = _texCoordBR.y;
@@ -482,12 +481,15 @@ namespace DuckGame
                     _texCoordBR.x = _texCoordTL.x;
                     _texCoordTL.x = x;
                 }
-                batchItem.Set(destinationRectangle.x, destinationRectangle.y, -origin.x, -origin.y, destinationRectangle.z, destinationRectangle.w, rotation == 0f ? 0f : (float)Math.Sin(rotation), rotation == 0f ? 1f : (float)Math.Cos(rotation), color, _texCoordTL, _texCoordBR);
+                if (rotation == 0f)
+                    batchItem.SetAxisAligned(destinationRectangle.x, destinationRectangle.y, -origin.x, -origin.y, destinationRectangle.z, destinationRectangle.w, color, _texCoordTL, _texCoordBR);
+                else
+                    batchItem.Set(destinationRectangle.x, destinationRectangle.y, -origin.x, -origin.y, destinationRectangle.z, destinationRectangle.w, (float)Math.Sin(rotation), (float)Math.Cos(rotation), color, _texCoordTL, _texCoordBR);
                 if (Graphics.recordMetadata)
                 {
                     batchItem.MetaData = new MTSpriteBatchItemMetaData
                     {
-                        texture = Content.SpriteAtlasTex2D,
+                        texture = atlasTex,
                         rotation = rotation,
                         color = color,
                         tempRect = _tempRect,
@@ -496,7 +498,7 @@ namespace DuckGame
                     };
                 }
                 if (!Graphics.skipReplayRender && Recorder.currentRecording != null && Graphics.currentRenderTarget == null && MonoMain.UpdateLerpState)
-                    Recorder.currentRecording.LogDraw(Content.SpriteAtlasTex2D.textureIndex, new Vec2(batchItem.vertexTL.Position.X, batchItem.vertexTL.Position.Y), new Vec2(batchItem.vertexBR.Position.X, batchItem.vertexBR.Position.Y), rotation, color, (short)_tempRect.x, (short)_tempRect.y, (short)(_tempRect.width * ((effect & SpriteEffects.FlipHorizontally) != SpriteEffects.None ? -1f : 1f)), (short)(_tempRect.height * ((effect & SpriteEffects.FlipVertically) != SpriteEffects.None ? -1f : 1f)), depth);
+                    Recorder.currentRecording.LogDraw(atlasTex.textureIndex, new Vec2(batchItem.vertexTL.Position.X, batchItem.vertexTL.Position.Y), new Vec2(batchItem.vertexBR.Position.X, batchItem.vertexBR.Position.Y), rotation, color, (short)_tempRect.x, (short)_tempRect.y, (short)(_tempRect.width * ((effect & SpriteEffects.FlipHorizontally) != SpriteEffects.None ? -1f : 1f)), (short)(_tempRect.height * ((effect & SpriteEffects.FlipVertically) != SpriteEffects.None ? -1f : 1f)), depth);
                 if (!autoFlush)
                     return;
                 FlushIfNeeded();
@@ -506,10 +508,12 @@ namespace DuckGame
             batchItem.NormalTexture = texture;
             batchItem.Texture = texture.Texbase;
             batchItem.Material = fx;
-            _texCoordTL.x = _tempRect.x / texture.width + edgeBias;
-            _texCoordTL.y = _tempRect.y / texture.height + edgeBias;
-            _texCoordBR.x = (_tempRect.x + _tempRect.width) / texture.width - edgeBias;
-            _texCoordBR.y = (_tempRect.y + _tempRect.height) / texture.height - edgeBias;
+            float texW = texture.FastWidth();
+            float texH = texture.FastHeight();
+            _texCoordTL.x = _tempRect.x / texW + edgeBias;
+            _texCoordTL.y = _tempRect.y / texH + edgeBias;
+            _texCoordBR.x = (_tempRect.x + _tempRect.width) / texW - edgeBias;
+            _texCoordBR.y = (_tempRect.y + _tempRect.height) / texH - edgeBias;
             if ((effect & SpriteEffects.FlipVertically) != SpriteEffects.None)
             {
                 float y = _texCoordBR.y;
@@ -522,44 +526,10 @@ namespace DuckGame
                 _texCoordBR.x = _texCoordTL.x;
                 _texCoordTL.x = x;
             }
-            //if (!MTSpriteBatcher.Texidonthave.Contains(batchItem.Texture) && (batchItem.Texture == null || batchItem.Texture.Name == null || batchItem.Texture.Name != "SpriteAtlas"))
-            //{
-            //    StackTrace st = new StackTrace(true);
-            //    if (batchItem.Texture != null && batchItem.Texture.Name != null)
-            //    {
-            //        DevConsole.Log("DoDrawInternal " + batchItem.Texture.Name);
-            //    }
-            //    string stacktracepath = "";
-            //    List<string> keepgoingback = new List<string>() { "MTSpriteBatch", "Graphics", "SpriteMap", "Sprite", "Thing" };
-            //    for (int i = 0; i < st.FrameCount; i++)
-            //    {
-            //        string classname = st.GetFrame(i).GetMethod().DeclaringType.Name;
-            //        if (classname == "HatSelector")
-            //        {
-            //            DevConsole.Log("fuck");
-            //        }
-            //        if (!keepgoingback.Contains(classname))
-            //        {
-            //            string path = st.GetFrame(i).GetMethod().GetFullName();
-            //            int index = 1;
-            //            while (usednames.Contains(path + " " + index.ToString()))
-            //            {
-            //                index += 1;
-            //            }
-            //            path += " " + index.ToString();
-            //            usednames.Add(path);
-            //            if (batchItem.Texture.Name == null)
-            //            {
-            //                batchItem.Texture.Name = "unnamed" + " " + stacktracepath + path.Replace("DuckGame.", "").Replace(":", ".");
-            //            }
-            //            break;
-            //        }
-            //        stacktracepath += st.GetFrame(i).GetMethod().GetFullName().Replace("DuckGame.", "").Replace(":", ".") + "*";
-            //    }
-            //    //st.GetFrame(0).GetMethod().DeclaringType.Name
-            //    MTSpriteBatcher.Texidonthave.Add(batchItem.Texture);
-            //}
-            batchItem.Set(destinationRectangle.x, destinationRectangle.y, -origin.x, -origin.y, destinationRectangle.z, destinationRectangle.w, rotation == 0f ? 0f : (float)Math.Sin(rotation), rotation == 0f ? 1f : (float)Math.Cos(rotation), color, _texCoordTL, _texCoordBR);
+            if (rotation == 0f)
+                batchItem.SetAxisAligned(destinationRectangle.x, destinationRectangle.y, -origin.x, -origin.y, destinationRectangle.z, destinationRectangle.w, color, _texCoordTL, _texCoordBR);
+            else
+                batchItem.Set(destinationRectangle.x, destinationRectangle.y, -origin.x, -origin.y, destinationRectangle.z, destinationRectangle.w, (float)Math.Sin(rotation), (float)Math.Cos(rotation), color, _texCoordTL, _texCoordBR);
             if (Graphics.recordMetadata)
             {
                 batchItem.MetaData = new MTSpriteBatchItemMetaData

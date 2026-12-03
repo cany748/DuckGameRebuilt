@@ -123,25 +123,35 @@ namespace DuckGame
         public virtual void Draw()
         {
             _texture.currentObjectIndex = _globalIndex;
-
+            Color col = alpha == 1f ? _color : _color * alpha;
+            SpriteEffects fx = _flipH ? SpriteEffects.FlipHorizontally : (_flipV ? SpriteEffects.FlipVertically : SpriteEffects.None);
+            if (!DGRSettings.UncappedFPS)
+            {
+                Graphics.Draw(_texture, position, new Rectangle?(), col, angle, center, scale, fx, depth);
+                return;
+            }
             LerpState.UpdateLerpState(new Interp.InterpState(position, angle), SkipIntraTick > 0 ? 1 : MonoMain.IntraTick, MonoMain.UpdateLerpState);
-
-            Graphics.Draw(_texture, LerpState.Position, new Rectangle?(), _color * alpha, LerpState.Angle, center, scale, _flipH ? SpriteEffects.FlipHorizontally : (_flipV ? SpriteEffects.FlipVertically : SpriteEffects.None), depth);
+            Graphics.Draw(_texture, LerpState.Position, new Rectangle?(), col, LerpState.Angle, center, scale, fx, depth);
         }
         public virtual void DrawNoLerp()
         {
             _texture.currentObjectIndex = _globalIndex;
 
-            Graphics.Draw(_texture, position, new Rectangle?(), _color * alpha, angle, center, scale, _flipH ? SpriteEffects.FlipHorizontally : (_flipV ? SpriteEffects.FlipVertically : SpriteEffects.None), depth);
+            Graphics.Draw(_texture, position, new Rectangle?(), alpha == 1f ? _color : _color * alpha, angle, center, scale, _flipH ? SpriteEffects.FlipHorizontally : (_flipV ? SpriteEffects.FlipVertically : SpriteEffects.None), depth);
         }
 
         public virtual void Draw(Rectangle r)
         {
             _texture.currentObjectIndex = _globalIndex;
-
+            Color col = alpha == 1f ? _color : _color * alpha;
+            SpriteEffects fx = _flipH ? SpriteEffects.FlipHorizontally : (_flipV ? SpriteEffects.FlipVertically : SpriteEffects.None);
+            if (!DGRSettings.UncappedFPS)
+            {
+                Graphics.Draw(_texture, position, new Rectangle?(r), col, angle, center, scale, fx, depth);
+                return;
+            }
             LerpState.UpdateLerpState(new Interp.InterpState(position, angle), SkipIntraTick > 0 ? 1 : MonoMain.IntraTick, MonoMain.UpdateLerpState);
-
-            Graphics.Draw(_texture, LerpState.Position, new Rectangle?(r), _color * alpha, LerpState.Angle, center, scale, _flipH ? SpriteEffects.FlipHorizontally : (_flipV ? SpriteEffects.FlipVertically : SpriteEffects.None), depth);
+            Graphics.Draw(_texture, LerpState.Position, new Rectangle?(r), col, LerpState.Angle, center, scale, fx, depth);
         }
 
         public virtual void CheapDraw(bool flipH)

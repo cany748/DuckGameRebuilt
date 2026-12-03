@@ -13,11 +13,13 @@ namespace DuckGame
         public BigBoyTex2D(Texture2D tex, string texName, short curTexIndex = 0)
           : base(tex, texName, curTexIndex)
         {
+            _isScaled = true;
         }
 
         public BigBoyTex2D(int width, int height)
           : base(width, height)
         {
+            _isScaled = true;
         }
     }
 }

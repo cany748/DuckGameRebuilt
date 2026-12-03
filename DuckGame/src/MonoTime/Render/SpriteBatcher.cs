@@ -246,19 +246,26 @@ namespace DuckGame
         // List<float>.Sort() and Dictionary<float, T> go through shared generic code under Mono AOT, which
         // made them a visible cost. Same order as Array.Sort: NaN first, then ascending. The lookup matches
         // depths as float.Equals does: all NaNs are one key, and so are 0 and -0.
+        private struct DepthSlot
+        {
+            public DepthList List;
+        }
+
         private sealed class DepthKeys
         {
             private float[] _values = new float[64];
-            private DepthList[] _lists = new DepthList[64];
+            private DepthSlot[] _lists = new DepthSlot[64];
             public int Count;
+            private bool _hasNaN;
 
             private int[] _slotKeys = new int[256];
-            private DepthList[] _slotLists = new DepthList[256];
+            private DepthSlot[] _slotLists = new DepthSlot[256];
             private int[] _usedSlots = new int[64];
 
             public float this[int index] => _values[index];
 
-            public DepthList ListAt(int index) => _lists[index];
+            [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+            public DepthList ListAt(int index) => _lists[index].List;
 
             private static unsafe int KeyBits(float value)
             {
@@ -276,7 +283,7 @@ namespace DuckGame
                 int slot = (int)((uint)(bits * -1640531535) >> 16) & mask;
                 while (true)
                 {
-                    DepthList list = _slotLists[slot];
+                    DepthList list = _slotLists[slot].List;
                     if (list == null)
                         return null;
                     if (_slotKeys[slot] == bits)
@@ -289,10 +296,10 @@ namespace DuckGame
             {
                 int mask = _slotKeys.Length - 1;
                 int slot = (int)((uint)(bits * -1640531535) >> 16) & mask;
-                while (_slotLists[slot] != null)
+                while (_slotLists[slot].List != null)
                     slot = (slot + 1) & mask;
                 _slotKeys[slot] = bits;
-                _slotLists[slot] = list;
+                _slotLists[slot].List = list;
                 _usedSlots[Count - 1] = slot;
             }
 
@@ -305,17 +312,19 @@ namespace DuckGame
                     Array.Resize(ref _usedSlots, Count * 2);
                 }
                 _values[Count] = value;
-                _lists[Count] = list;
+                _lists[Count].List = list;
+                if (value != value)
+                    _hasNaN = true;
                 Count++;
                 if (Count * 2 > _slotKeys.Length)
                 {
                     _slotKeys = new int[_slotKeys.Length * 2];
-                    _slotLists = new DepthList[_slotLists.Length * 2];
+                    _slotLists = new DepthSlot[_slotLists.Length * 2];
                     int count = Count;
                     for (int i = 0; i < count; i++)
                     {
                         Count = i + 1;
-                        Insert(KeyBits(_values[i]), _lists[i]);
+                        Insert(KeyBits(_values[i]), _lists[i].List);
                     }
                 }
                 else
@@ -324,37 +333,112 @@ namespace DuckGame
 
             public void Clear()
             {
-                DepthList[] lists = _lists;
+                DepthSlot[] lists = _lists;
                 for (int i = 0; i < Count; i++)
-                    lists[i] = null;
-                DepthList[] slots = _slotLists;
+                    lists[i].List = null;
+                DepthSlot[] slots = _slotLists;
                 int[] used = _usedSlots;
                 for (int i = 0; i < Count; i++)
-                    slots[used[i]] = null;
+                    slots[used[i]].List = null;
                 Count = 0;
+                _hasNaN = false;
             }
 
             // The keys are distinct, so every correct sort gives the same order. About half of the batches
             // arrive in order already.
             public void Sort()
             {
+                int count = Count;
+                if (count <= 1)
+                    return;
                 float[] values = _values;
-                for (int i = 1; i < Count; i++)
+                if (!_hasNaN)
+                {
+                    for (int i = 1; i < count; i++)
+                    {
+                        if (values[i] < values[i - 1])
+                        {
+                            SortFast(0, count - 1);
+                            return;
+                        }
+                    }
+                    return;
+                }
+                for (int i = 1; i < count; i++)
                 {
                     if (Less(values[i], values[i - 1]))
                     {
-                        Sort(0, Count - 1);
+                        SortWithNaN(0, count - 1);
                         return;
                     }
                 }
             }
 
             // x != x is IsNaN, which isn't inlined across assemblies under Mono AOT.
+            [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
             private static bool Less(float a, float b) => a < b || (a != a && b == b);
 
-            private void Sort(int low, int high)
+            private void SortFast(int low, int high)
             {
                 float[] values = _values;
+                DepthSlot[] lists = _lists;
+                while (high - low > 16)
+                {
+                    int mid = low + ((high - low) >> 1);
+                    float a = values[low], b = values[mid], c = values[high];
+                    float pivot = a < b ? (b < c ? b : (a < c ? c : a)) : (a < c ? a : (b < c ? c : b));
+                    int i = low, j = high;
+                    while (i <= j)
+                    {
+                        while (values[i] < pivot)
+                            i++;
+                        while (pivot < values[j])
+                            j--;
+                        if (i <= j)
+                        {
+                            float swap = values[i];
+                            values[i] = values[j];
+                            values[j] = swap;
+                            DepthList swapList = lists[i].List;
+                            lists[i].List = lists[j].List;
+                            lists[j].List = swapList;
+                            i++;
+                            j--;
+                        }
+                    }
+                    if (j - low < high - i)
+                    {
+                        if (low < j)
+                            SortFast(low, j);
+                        low = i;
+                    }
+                    else
+                    {
+                        if (i < high)
+                            SortFast(i, high);
+                        high = j;
+                    }
+                }
+                for (int i = low + 1; i <= high; i++)
+                {
+                    float value = values[i];
+                    DepthList list = lists[i].List;
+                    int j = i - 1;
+                    while (j >= low && value < values[j])
+                    {
+                        values[j + 1] = values[j];
+                        lists[j + 1].List = lists[j].List;
+                        j--;
+                    }
+                    values[j + 1] = value;
+                    lists[j + 1].List = list;
+                }
+            }
+
+            private void SortWithNaN(int low, int high)
+            {
+                float[] values = _values;
+                DepthSlot[] lists = _lists;
                 while (high - low > 12)
                 {
                     float pivot = values[low + (high - low) / 2];
@@ -370,37 +454,37 @@ namespace DuckGame
                             float swap = values[i];
                             values[i] = values[j];
                             values[j] = swap;
-                            DepthList swapList = _lists[i];
-                            _lists[i] = _lists[j];
-                            _lists[j] = swapList;
+                            DepthList swapList = lists[i].List;
+                            lists[i].List = lists[j].List;
+                            lists[j].List = swapList;
                             i++;
                             j--;
                         }
                     }
                     if (j - low < high - i)
                     {
-                        Sort(low, j);
+                        SortWithNaN(low, j);
                         low = i;
                     }
                     else
                     {
-                        Sort(i, high);
+                        SortWithNaN(i, high);
                         high = j;
                     }
                 }
                 for (int i = low + 1; i <= high; i++)
                 {
                     float value = values[i];
-                    DepthList list = _lists[i];
+                    DepthList list = lists[i].List;
                     int j = i - 1;
                     while (j >= low && Less(value, values[j]))
                     {
                         values[j + 1] = values[j];
-                        _lists[j + 1] = _lists[j];
+                        lists[j + 1].List = lists[j].List;
                         j--;
                     }
                     values[j + 1] = value;
-                    _lists[j + 1] = list;
+                    lists[j + 1].List = list;
                 }
             }
         }
@@ -428,38 +512,24 @@ namespace DuckGame
                 Items[Count++].Item = item;
             }
 
+            [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
             public void Clear()
             {
-                ItemSlot[] items = Items;
-                for (int i = 0; i < Count; i++)
-                    items[i].Item = null;
+                // Items live permanently in _itemArena (or StaticLayerCache when retained), so zeroing
+                // Items[0..Count] does not free anything and only burns CPU on every batch.
                 Count = 0;
             }
         }
 
-        // Stack<MTSpriteBatchItem> without the covariance checks: same last-in, first-out order.
-        private sealed class ItemPool
-        {
-            private ItemSlot[] _items = new ItemSlot[1024];
-            public int Count;
+        // Bump-allocated arena for per-batch items: avoids Push/Pop churn on thousands of sprites per frame
+        // and uses struct slots to skip Mono's array covariance checks.
+        private ItemSlot[] _itemArena = new ItemSlot[1024];
+        private int _itemArenaUsed;
 
-            public void Push(MTSpriteBatchItem item)
-            {
-                if (Count == _items.Length)
-                    Array.Resize(ref _items, Count * 2);
-                _items[Count++].Item = item;
-            }
+        private DepthSlot[] _freeDepthLists = new DepthSlot[64];
+        private int _freeDepthListCount;
 
-            public MTSpriteBatchItem Pop()
-            {
-                MTSpriteBatchItem item = _items[--Count].Item;
-                _items[Count].Item = null;
-                return item;
-            }
-        }
-
-        Dictionary<float, DepthList> _batchItemListv2 = new Dictionary<float, DepthList>();
-        // Consecutive sprites mostly share a depth; the bucket of the last one saves the dictionary lookup.
+        // Consecutive sprites mostly share a depth; the bucket of the last one saves the table lookup.
         private float _lastDepth;
         private DepthList _lastDepthList;
         MTSpriteBatchItem LastSpriteBatchItem;
@@ -467,35 +537,31 @@ namespace DuckGame
         public float depthmod = 1f;
         public MTSpriteBatchItem CreateBatchItem()
         {
-            // _freeBatchItemQueue.Count <= 0 ? new MTSpriteBatchItem() : _freeBatchItemQueue.Dequeue();
             MTSpriteBatchItem batchItem = new MTSpriteBatchItem();
-            _batchItemList.Add(batchItem); // add something to later for fixing if a mod uses CreateBatchItem()
+            _batchItemList.Add(batchItem);
             return batchItem;
         }
-        //SPItemPool Needs Additional testing
-        //public MTSpriteBatchItem GetBatchItemFromPool()
-        //{
-        //    if (_freeBatchItemQueue.Count > 0)
-        //    {
-        //        return _freeBatchItemQueue.Dequeue();
-        //    }
-        //    else
-        //    {
-        //        // If the pool is empty, create a new item
-        //        return new MTSpriteBatchItem();
-        //    }
-        //}
 
-        // A frame draws thousands of sprites; their items and the per-depth lists are reused instead of
-        // being left to the garbage collector. Items kept by a sprite, and items a material may still
-        // look at after the batch, stay out of the pool.
-        private readonly ItemPool _freeItems = new ItemPool();
-        private readonly Stack<DepthList> _freeDepthLists = new Stack<DepthList>(64);
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        private DepthList NewDepthList()
+        {
+            if (_freeDepthListCount > 0)
+            {
+                DepthList list = _freeDepthLists[--_freeDepthListCount].List;
+                _freeDepthLists[_freeDepthListCount].List = null;
+                return list;
+            }
+            return new DepthList();
+        }
 
-        private DepthList NewDepthList() => _freeDepthLists.Count > 0 ? _freeDepthLists.Pop() : new DepthList();
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        private void FreeDepthList(DepthList list)
+        {
+            if (_freeDepthListCount == _freeDepthLists.Length)
+                Array.Resize(ref _freeDepthLists, _freeDepthListCount * 2);
+            _freeDepthLists[_freeDepthListCount++].List = list;
+        }
 
-        // Same bucket as _batchItemListv2[depth] would give (float.Equals: NaN never matches here and
-        // goes to the dictionary, which does handle it).
         private DepthList DepthBucket(float depth)
         {
             if (_lastDepthList != null && depth == _lastDepth)
@@ -505,7 +571,6 @@ namespace DuckGame
             {
                 list = NewDepthList();
                 keys.Add(depth, list);
-                _batchItemListv2.Add(depth, list);
             }
             _lastDepth = depth;
             _lastDepthList = list;
@@ -514,19 +579,25 @@ namespace DuckGame
 
         private void RecycleBatchItems()
         {
-            for (int i = 0; i < keys.Count; i++)
+            ItemSlot[] arena = _itemArena;
+            int used = _itemArenaUsed;
+            for (int i = 0; i < used; i++)
+            {
+                MTSpriteBatchItem item = arena[i].Item;
+                if (item.retained || item.Material != null)
+                {
+                    arena[i].Item = null;
+                    continue;
+                }
+                item.Texture = null;
+            }
+            _itemArenaUsed = 0;
+            int keyCount = keys.Count;
+            for (int i = 0; i < keyCount; i++)
             {
                 DepthList items = keys.ListAt(i);
-                for (int j = 0; j < items.Count; j++)
-                {
-                    MTSpriteBatchItem item = items.Items[j].Item;
-                    if (item.retained || item.Material != null)
-                        continue;
-                    item.Reset();
-                    _freeItems.Push(item);
-                }
-                items.Clear();
-                _freeDepthLists.Push(items);
+                items.Count = 0;
+                FreeDepthList(items);
             }
         }
 
@@ -534,7 +605,15 @@ namespace DuckGame
         {
             batchlistCount++;
 
-            MTSpriteBatchItem batchItem = _freeItems.Count > 0 ? _freeItems.Pop() : new MTSpriteBatchItem();
+            if (_itemArenaUsed == _itemArena.Length)
+                Array.Resize(ref _itemArena, _itemArenaUsed * 2);
+            MTSpriteBatchItem batchItem = _itemArena[_itemArenaUsed].Item;
+            if (batchItem == null)
+            {
+                batchItem = new MTSpriteBatchItem();
+                _itemArena[_itemArenaUsed].Item = batchItem;
+            }
+            _itemArenaUsed++;
 
             LastSpriteBatchItem = batchItem;
 
@@ -544,9 +623,9 @@ namespace DuckGame
 
         public IEnumerable<MTSpriteBatchItem> StealSpriteBatchItems()
         {
-
-            foreach (DepthList depthcolleciton in _batchItemListv2.Values)
+            for (int k = 0; k < keys.Count; k++)
             {
+                DepthList depthcolleciton = keys.ListAt(k);
                 for (int i = 0; i < depthcolleciton.Count; i++)
                 {
                     yield return depthcolleciton.Items[i].Item;
@@ -700,21 +779,22 @@ namespace DuckGame
             int num1 = 3 * numTris;
             if (_geometryIndex != null && num1 <= _geometryIndex.Length)
                 return;
-            short[] numArray = new short[3 * numTris];
+            int targetTris = _geometryIndex != null ? Math.Max(numTris, (_geometryIndex.Length / 3) * 2) : numTris;
+            short[] numArray = new short[3 * targetTris];
             int num2 = 0;
             if (_geometryIndex != null)
             {
                 _geometryIndex.CopyTo(numArray, 0);
                 num2 = _geometryIndex.Length / 3;
             }
-            for (int index = num2; index < numTris; ++index)
+            for (int index = num2; index < targetTris; ++index)
             {
                 numArray[index * 3] = (short)(index * 3);
                 numArray[index * 3 + 1] = (short)(index * 3 + 1);
                 numArray[index * 3 + 2] = (short)(index * 3 + 2);
             }
             _geometryIndex = numArray;
-            _geometryVertexArray = new VertexPositionColor[4 * numTris];
+            _geometryVertexArray = new VertexPositionColor[4 * targetTris];
         }
 
         private void EnsureTexturedGeometryArrayCapacity(int numTris)
@@ -722,21 +802,22 @@ namespace DuckGame
             int num1 = 3 * numTris;
             if (_texturedGeometryIndex != null && num1 <= _texturedGeometryIndex.Length)
                 return;
-            short[] numArray = new short[3 * numTris];
+            int targetTris = _texturedGeometryIndex != null ? Math.Max(numTris, (_texturedGeometryIndex.Length / 3) * 2) : numTris;
+            short[] numArray = new short[3 * targetTris];
             int num2 = 0;
             if (_texturedGeometryIndex != null)
             {
                 _texturedGeometryIndex.CopyTo(numArray, 0);
                 num2 = _texturedGeometryIndex.Length / 3;
             }
-            for (int index = num2; index < numTris; ++index)
+            for (int index = num2; index < targetTris; ++index)
             {
                 numArray[index * 3] = (short)(index * 3);
                 numArray[index * 3 + 1] = (short)(index * 3 + 1);
                 numArray[index * 3 + 2] = (short)(index * 3 + 2);
             }
             _texturedGeometryIndex = numArray;
-            _geometryVertexArrayTextured = new VertexPositionColorTexture[4 * numTris];
+            _geometryVertexArrayTextured = new VertexPositionColorTexture[4 * targetTris];
         }
 
         /// <summary>
@@ -827,6 +908,104 @@ namespace DuckGame
         }
         public static List<Tex2D> Texidonthave = new List<Tex2D>();
         public int biggestcount;
+#if SWITCH
+        private struct SubBatch
+        {
+            public int StartVertex;
+            public int VertexCount;
+            public Texture2D Texture;
+            public Material Material;
+            public MTSpriteBatchItem FirstItem;
+        }
+
+        private SubBatch[] _subBatches = new SubBatch[64];
+
+        public void DrawBatch(SpriteSortMode sortMode)
+        {
+            if (batchlistCount == 0)
+                return;
+            keys.Sort();
+            int keyindex = 0;
+            int index1 = 0;
+            int numBatchItems;
+            DepthList mTSpriteBatchItems = keys.ListAt(keyindex);
+            bool transitionEffect = _batch.transitionEffect;
+            for (int count = batchlistCount; count > 0; count -= numBatchItems)
+            {
+                int totalVerts = 0;
+                int subCount = 0;
+                int subStart = 0;
+                Tex2D Realtex2D = null;
+                Texture2D texture2D = null;
+                Material material = null;
+                MTSpriteBatchItem subFirstItem = null;
+                numBatchItems = count;
+                if (numBatchItems > 5461)
+                    numBatchItems = 5461;
+                EnsureArrayCapacity(numBatchItems);
+                VertexPositionColorTexture[] verts = _vertexArray;
+                int num1 = 0;
+                while (num1 < numBatchItems)
+                {
+                    while (index1 >= mTSpriteBatchItems.Count)
+                    {
+                        index1 = 0;
+                        keyindex += 1;
+                        mTSpriteBatchItems = keys.ListAt(keyindex);
+                    }
+                    MTSpriteBatchItem batchItem = mTSpriteBatchItems.Items[index1].Item;
+                    if (!ReferenceEquals(batchItem.Texture, texture2D) || (batchItem.Material != null && !ReferenceEquals(batchItem.NormalTexture, Realtex2D)) || !ReferenceEquals(batchItem.Material, material))
+                    {
+                        if (totalVerts > subStart)
+                        {
+                            if (subCount == _subBatches.Length)
+                                Array.Resize(ref _subBatches, subCount * 2);
+                            _subBatches[subCount++] = new SubBatch
+                            {
+                                StartVertex = subStart,
+                                VertexCount = totalVerts - subStart,
+                                Texture = texture2D,
+                                Material = material,
+                                FirstItem = subFirstItem
+                            };
+                        }
+                        material = transitionEffect ? null : batchItem.Material;
+                        Realtex2D = batchItem.NormalTexture;
+                        texture2D = batchItem.Texture;
+                        subFirstItem = batchItem;
+                        subStart = totalVerts;
+                    }
+
+                    verts[totalVerts++] = batchItem.vertexTL;
+                    verts[totalVerts++] = batchItem.vertexTR;
+                    verts[totalVerts++] = batchItem.vertexBL;
+                    verts[totalVerts++] = batchItem.vertexBR;
+                    num1++;
+                    index1++;
+                }
+                if (totalVerts > subStart)
+                {
+                    if (subCount == _subBatches.Length)
+                        Array.Resize(ref _subBatches, subCount * 2);
+                    _subBatches[subCount++] = new SubBatch
+                    {
+                        StartVertex = subStart,
+                        VertexCount = totalVerts - subStart,
+                        Texture = texture2D,
+                        Material = material,
+                        FirstItem = subFirstItem
+                    };
+                }
+                FlushSubBatches(totalVerts, subCount);
+            }
+
+            RecycleBatchItems();
+            batchlistCount = 0;
+            _lastDepthList = null;
+            keys.Clear();
+            LastSpriteBatchItem = null;
+        }
+#else
         public void DrawBatch(SpriteSortMode sortMode)
         {
             if (batchlistCount == 0)
@@ -857,7 +1036,7 @@ namespace DuckGame
                         mTSpriteBatchItems = keys.ListAt(keyindex);
                     }
                     MTSpriteBatchItem batchItem = mTSpriteBatchItems.Items[index1].Item;
-                    if (batchItem.Texture != texture2D || (batchItem.Material != null && batchItem.NormalTexture != Realtex2D) || batchItem.Material != material)//(batchItem.Texture != texture2D ? 1 : (batchItem.Material != material ? 1 : 0)) != 0
+                    if (batchItem.Texture != texture2D || (batchItem.Material != null && batchItem.NormalTexture != Realtex2D) || batchItem.Material != material)
                     {
                         FlushVertexArray(start, end);
                         if (material != null && batchItem.Material == null)
@@ -866,17 +1045,12 @@ namespace DuckGame
                         Realtex2D = batchItem.NormalTexture;
                         texture2D = batchItem.Texture;
                         start = end = 0;
-                        if (batchItem.Texture != null && batchItem.Texture.Name != null && texture2D != null && texture2D.Name == batchItem.Texture.Name && batchItem.Texture.Name == "SpriteAtlas" && _device.Textures[0] != null && _device.Textures[0].Name == "SpriteAtlas")
-                        {
-                        }
-                        else
-                        {
+                        if (!ReferenceEquals(_device.Textures[0], texture2D))
                             _device.Textures[0] = texture2D;
-                        }
                         if (material != null)
                         {
                             material.batchItem = batchItem;
-                            material.SetValue("MatrixTransform", _batch.fullMatrix);
+                            material.SetMatrixTransform(_batch.fullMatrix);
                             material.Apply();
                         }
                     }
@@ -885,98 +1059,19 @@ namespace DuckGame
                     _vertexArray[end++] = batchItem.vertexTR;
                     _vertexArray[end++] = batchItem.vertexBL;
                     _vertexArray[end++] = batchItem.vertexBR;
-                    //SPItemPool Needs Additional testing
-                    // Return the batchItem to the pool after processing
-                    //if (batchItem.inPool)
-                    //{
-                        //    batchItem.Texture = null;
-                        //    batchItem.Material = null;
-                        //    _freeBatchItemQueue.Enqueue(batchItem);
-                        //batchItem.Texture = null;
-                        //batchItem.Material = null;
-                        //_freeBatchItemQueue.Enqueue(batchItem);
-                        //}
-                   // }
                     num1++;
                     index1++;
                 }
                 FlushVertexArray(start, end);
             }
-            //int index1 = 0;
-            //int numbatchitems;
-            //for (int count = _batchitemlist.count; count > 0; count -= numbatchitems)
-            //{
-            //    int start = 0;
-            //    int end = 0;
-            //    texture2d texture2d = null;
-            //    material material = null;
-            //    numbatchitems = count;
-            //    if (numbatchitems > 5461)
-            //        numbatchitems = 5461;
-            //    ensurearraycapacity(numbatchitems);
-            //    int num1 = 0;
-            //    while (num1 < numbatchitems)
-            //    {
-            //        mtspritebatchitem batchitem = _batchitemlist[index1];
-            //        if ((batchitem.texture != texture2d ? 1 : (batchitem.material != material ? 1 : 0)) != 0)
-            //        {
-            //            flushvertexarray(start, end);
-            //            if (material != null && batchitem.material == null)
-            //                _batch.setup();
-            //            material = _batch.transitioneffect ? null : batchitem.material;
-            //            texture2d = batchitem.texture;
-            //            start = end = 0;
-            //            _device.textures[0] = texture2d;
-            //            if (material != null)
-            //            {
-            //                material.setvalue("matrixtransform", _batch.fullmatrix);
-            //                material.apply();
-            //            }
-            //        }
-            //        vertexpositioncolortexture[] vertexarray1 = _vertexarray;
-            //        int index2 = end;
-            //        int num2 = index2 + 1;
-            //        vertexpositioncolortexture vertextl = batchitem.vertextl;
-            //        vertexarray1[index2] = vertextl;
-            //        vertexpositioncolortexture[] vertexarray2 = _vertexarray;
-            //        int index3 = num2;
-            //        int num3 = index3 + 1;
-            //        vertexpositioncolortexture vertextr = batchitem.vertextr;
-            //        vertexarray2[index3] = vertextr;
-            //        vertexpositioncolortexture[] vertexarray3 = _vertexarray;
-            //        int index4 = num3;
-            //        int num4 = index4 + 1;
-            //        vertexpositioncolortexture vertexbl = batchitem.vertexbl;
-            //        vertexarray3[index4] = vertexbl;
-            //        vertexpositioncolortexture[] vertexarray4 = _vertexarray;
-            //        int index5 = num4;
-            //        end = index5 + 1;
-            //        vertexpositioncolortexture vertexbr = batchitem.vertexbr;
-            //        vertexarray4[index5] = vertexbr;
-            //        if (batchitem.inpool)
-            //        {
-            //            batchitem.texture = null;
-            //            batchitem.material = null;
-            //            _freebatchitemqueue.enqueue(batchitem);
-            //        }
-            //        ++num1;
-            //        ++index1;
-            //    }
-            //    flushvertexarray(start, end);
-            //}
 
             RecycleBatchItems();
             batchlistCount = 0;
-            _batchItemListv2.Clear();
             _lastDepthList = null;
-            //foreach(float key in keys)
-            //{
-            //    _batchItemListv2[key].Clear();
-            //}
             keys.Clear();
             LastSpriteBatchItem = null;
-            //_batchItemList.Clear();
         }
+#endif
         //DevConsoleCommands.runv2
         public void DrawSimpleBatch(SpriteSortMode sortMode)
         {
@@ -1141,19 +1236,20 @@ namespace DuckGame
 #if SWITCH
         // DrawUserIndexedPrimitives uploads the (never changing) quad indices with every batch and orphans
         // its vertex buffer each time, which the console's GL driver pays for in allocations and syncs.
-        // The quads go into a ring buffer instead (appending without overwriting what the GPU may still
-        // read) and the indices are uploaded once. Same vertices, same order, same states.
+        // All quads of a DrawBatch chunk go into the ring buffer in ONE SetData upload, then each texture /
+        // material sub-batch draws its slice via baseVertex. Geometry batches use a ring buffer + DrawPrimitives.
         private const int MaxQuadsPerFlush = 5461;
         private const int RingVertices = MaxQuadsPerFlush * 4 * 4;
         private static DynamicVertexBuffer _ringVertices;
         private static IndexBuffer _quadIndices;
         private static int _ringOffset;
 
-        private void FlushVertexArray(int start, int end)
+        private const int GeoRingVertices = 32768;
+        private static DynamicVertexBuffer _geoRingVertices;
+        private static int _geoRingOffset;
+
+        private void EnsureSpriteRing()
         {
-            if (start == end)
-                return;
-            int numVertices = end - start;
             if (_quadIndices == null || _quadIndices.IsDisposed || _quadIndices.GraphicsDevice != _device)
             {
                 short[] indices = new short[MaxQuadsPerFlush * 6];
@@ -1171,16 +1267,98 @@ namespace DuckGame
                 _ringVertices = new DynamicVertexBuffer(_device, VertexPositionColorTexture.VertexDeclaration, RingVertices, BufferUsage.WriteOnly);
                 _ringOffset = 0;
             }
+        }
+
+        private void FlushSubBatches(int totalVerts, int subCount)
+        {
+            if (totalVerts == 0 || subCount == 0)
+                return;
+            EnsureSpriteRing();
+            SetDataOptions options = SetDataOptions.NoOverwrite;
+            if (_ringOffset + totalVerts > RingVertices)
+            {
+                _ringOffset = 0;
+                options = SetDataOptions.Discard;
+            }
+            int ringBase = _ringOffset;
+            int stride = VertexPositionColorTexture.VertexDeclaration.VertexStride;
+            _ringVertices.SetData(ringBase * stride, _vertexArray, 0, totalVerts, stride, options);
+            _ringOffset += totalVerts;
+
+            _device.SetVertexBuffer(_ringVertices);
+            _device.Indices = _quadIndices;
+
+            Material prevMaterial = null;
+            for (int i = 0; i < subCount; i++)
+            {
+                ref SubBatch sb = ref _subBatches[i];
+                if (prevMaterial != null && sb.Material == null)
+                    _batch.Setup();
+                prevMaterial = sb.Material;
+                if (!ReferenceEquals(_device.Textures[0], sb.Texture))
+                    _device.Textures[0] = sb.Texture;
+                if (sb.Material != null)
+                {
+                    sb.Material.batchItem = sb.FirstItem;
+                    sb.Material.SetMatrixTransform(_batch.fullMatrix);
+                    sb.Material.Apply();
+                }
+                _device.DrawIndexedPrimitives(PrimitiveType.TriangleList, ringBase + sb.StartVertex, 0, sb.VertexCount, 0, sb.VertexCount / 4 * 2);
+                sb.Texture = null;
+                sb.Material = null;
+                sb.FirstItem = null;
+            }
+        }
+
+        private void FlushGeometryVertexArray(int start, int end)
+        {
+            if (start == end)
+                return;
+            int numVertices = end - start;
+            if (numVertices > GeoRingVertices)
+            {
+                _device.DrawUserIndexedPrimitives(PrimitiveType.TriangleList, _geometryVertexArray, 0, numVertices, _geometryIndex, 0, numVertices / 3, VertexPositionColor.VertexDeclaration);
+                return;
+            }
+            if (_geoRingVertices == null || _geoRingVertices.IsDisposed || _geoRingVertices.GraphicsDevice != _device)
+            {
+                _geoRingVertices = new DynamicVertexBuffer(_device, VertexPositionColor.VertexDeclaration, GeoRingVertices, BufferUsage.WriteOnly);
+                _geoRingOffset = 0;
+            }
+            SetDataOptions options = SetDataOptions.NoOverwrite;
+            if (_geoRingOffset + numVertices > GeoRingVertices)
+            {
+                _geoRingOffset = 0;
+                options = SetDataOptions.Discard;
+            }
+            int stride = VertexPositionColor.VertexDeclaration.VertexStride;
+            _geoRingVertices.SetData(_geoRingOffset * stride, _geometryVertexArray, start, numVertices, stride, options);
+            _device.SetVertexBuffer(_geoRingVertices);
+            _device.DrawPrimitives(PrimitiveType.TriangleList, _geoRingOffset, numVertices / 3);
+            _geoRingOffset += numVertices;
+        }
+
+        private void FlushTexturedGeometryVertexArray(int start, int end)
+        {
+            if (start == end)
+                return;
+            int numVertices = end - start;
+            if (numVertices > RingVertices)
+            {
+                _device.DrawUserIndexedPrimitives(PrimitiveType.TriangleList, _geometryVertexArrayTextured, 0, numVertices, _texturedGeometryIndex, 0, numVertices / 3, VertexPositionColorTexture.VertexDeclaration);
+                return;
+            }
+            EnsureSpriteRing();
             SetDataOptions options = SetDataOptions.NoOverwrite;
             if (_ringOffset + numVertices > RingVertices)
             {
                 _ringOffset = 0;
                 options = SetDataOptions.Discard;
             }
-            _ringVertices.SetData(_ringOffset * VertexPositionColorTexture.VertexDeclaration.VertexStride, _vertexArray, 0, numVertices, VertexPositionColorTexture.VertexDeclaration.VertexStride, options);
+            int stride = VertexPositionColorTexture.VertexDeclaration.VertexStride;
+            _ringVertices.SetData(_ringOffset * stride, _geometryVertexArrayTextured, start, numVertices, stride, options);
             _device.SetVertexBuffer(_ringVertices);
-            _device.Indices = _quadIndices;
-            _device.DrawIndexedPrimitives(PrimitiveType.TriangleList, _ringOffset, 0, numVertices, 0, numVertices / 4 * 2);
+            _device.DrawPrimitives(PrimitiveType.TriangleList, _ringOffset, numVertices / 3);
             _ringOffset += numVertices;
         }
 #else
@@ -1190,15 +1368,6 @@ namespace DuckGame
                 return;
             int numVertices = end - start;
             _device.DrawUserIndexedPrimitives(PrimitiveType.TriangleList, _vertexArray, 0, numVertices, _index, 0, numVertices / 4 * 2, VertexPositionColorTexture.VertexDeclaration);
-        }
-#endif
-
-        private void FlushSimpleVertexArray(int start, int end)
-        {
-            if (start == end)
-                return;
-            int numVertices = end - start;
-            _device.DrawUserIndexedPrimitives(PrimitiveType.TriangleList, _simpleVertexArray, 0, numVertices, _simpleIndex, 0, numVertices / 4 * 2, VertexPositionColor.VertexDeclaration);
         }
 
         private void FlushGeometryVertexArray(int start, int end)
@@ -1215,6 +1384,15 @@ namespace DuckGame
                 return;
             int numVertices = end - start;
             _device.DrawUserIndexedPrimitives(PrimitiveType.TriangleList, _geometryVertexArrayTextured, 0, numVertices, _texturedGeometryIndex, 0, numVertices / 3, VertexPositionColorTexture.VertexDeclaration);
+        }
+#endif
+
+        private void FlushSimpleVertexArray(int start, int end)
+        {
+            if (start == end)
+                return;
+            int numVertices = end - start;
+            _device.DrawUserIndexedPrimitives(PrimitiveType.TriangleList, _simpleVertexArray, 0, numVertices, _simpleIndex, 0, numVertices / 4 * 2, VertexPositionColor.VertexDeclaration);
         }
     }
 }

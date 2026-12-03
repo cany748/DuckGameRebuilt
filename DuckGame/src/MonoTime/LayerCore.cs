@@ -36,6 +36,10 @@ namespace DuckGame
         public MTEffect _basicEffectAdd;
         public MTEffect _basicEffectFade;
         public MTEffect _basicEffect;
+        internal EffectParameter _fadeAddFadeParam;
+        internal EffectParameter _fadeAddAddParam;
+        internal EffectParameter _fadeFadeParam;
+        internal EffectParameter _addAddParam;
         public MTEffect _basicWireframeEffect;
         public MTEffect _basicWireframeEffectTex;
         public MTEffect _itemSpawnEffect;
@@ -155,10 +159,14 @@ namespace DuckGame
                 _basicEffect.effect.Name = "Shaders/basic";
                 _basicEffectFade = Content.Load<MTEffect>("Shaders/basicFade");
                 _basicEffectFade.effect.Name = "Shaders/basicFade";
+                _fadeFadeParam = _basicEffectFade.effect.Parameters["fade"];
                 _basicEffectAdd = Content.Load<MTEffect>("Shaders/basicAdd");
                 _basicEffectAdd.effect.Name = "Shaders/basicAdd";
+                _addAddParam = _basicEffectAdd.effect.Parameters["add"];
                 _basicEffectFadeAdd = Content.Load<MTEffect>("Shaders/basicFadeAdd");
                 _basicEffectFadeAdd.effect.Name = "Shaders/basicFadeAdd";
+                _fadeAddFadeParam = _basicEffectFadeAdd.effect.Parameters["fade"];
+                _fadeAddAddParam = _basicEffectFadeAdd.effect.Parameters["add"];
             }
             ReinitializeLightingTargets();
             ResetLayers();

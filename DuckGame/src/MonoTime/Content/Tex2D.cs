@@ -27,6 +27,7 @@ namespace DuckGame
             set
             {
                 _base.Name = value;
+                _atlasCount = -1;
             }
         }
         public Texture2D Texbase => _base;
@@ -35,40 +36,52 @@ namespace DuckGame
         // name on every sprite drawn; the cache follows the atlas dictionary and the texture name.
         private System.Collections.Generic.Dictionary<string, Microsoft.Xna.Framework.Rectangle> _atlasDictionary;
         private int _atlasCount = -1;
-        private string _atlasName;
+        private Texture2D _atlasBase;
         private bool _atlasFound;
         private Microsoft.Xna.Framework.Rectangle _atlasOffset;
 
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
         internal bool TryGetAtlasOffset(out Microsoft.Xna.Framework.Rectangle offset)
         {
             System.Collections.Generic.Dictionary<string, Microsoft.Xna.Framework.Rectangle> atlas = Content.offests;
-            string name = _base?.Name;
-            if (atlas != _atlasDictionary || atlas.Count != _atlasCount || !ReferenceEquals(name, _atlasName))
-            {
-                _atlasDictionary = atlas;
-                _atlasCount = atlas.Count;
-                _atlasName = name;
-                // The atlas is built from the PNGs; a texture loaded from an XNB of another size (the 14x14 button
-                // icons are 13x14 in the atlas) would read the neighbouring sprite past the edge, so it is drawn
-                // from its own texture.
-                _atlasFound = name != null && atlas.TryGetValue(name, out _atlasOffset)
-                    && _atlasOffset.Width >= width && _atlasOffset.Height >= height;
-            }
+            if (!ReferenceEquals(atlas, _atlasDictionary) || atlas.Count != _atlasCount || !ReferenceEquals(_base, _atlasBase))
+                RefreshAtlasOffset(atlas);
             offset = _atlasOffset;
             return _atlasFound;
+        }
+
+        private void RefreshAtlasOffset(System.Collections.Generic.Dictionary<string, Microsoft.Xna.Framework.Rectangle> atlas)
+        {
+            _atlasDictionary = atlas;
+            _atlasCount = atlas.Count;
+            _atlasBase = _base;
+            string name = _base?.Name;
+            // The atlas is built from the PNGs; a texture loaded from an XNB of another size (the 14x14 button
+            // icons are 13x14 in the atlas) would read the neighbouring sprite past the edge, so it is drawn
+            // from its own texture.
+            _atlasFound = name != null && atlas.TryGetValue(name, out _atlasOffset)
+                && _atlasOffset.Width >= width && _atlasOffset.Height >= height;
         }
         public override object nativeObject => _base;
 
         // _base.Width/Height cached for the Switch build: read for every sprite drawn, and a texture never
-        // changes size.
-        private int _baseWidth = -1;
-        private int _baseHeight = -1;
+        // changes size. Only BigBoyTex2D overrides width/height.
+        internal int _baseWidth = -1;
+        internal int _baseHeight = -1;
+        internal bool _isScaled;
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        internal int FastWidth() => _isScaled ? width : _baseWidth;
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        internal int FastHeight() => _isScaled ? height : _baseHeight;
 
         private void SetBase(Texture2D tex)
         {
             _base = tex;
             _baseWidth = tex == null ? -1 : tex.Width;
             _baseHeight = tex == null ? -1 : tex.Height;
+            _atlasCount = -1;
         }
 
 #if SWITCH

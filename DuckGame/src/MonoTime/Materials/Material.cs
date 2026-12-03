@@ -18,6 +18,28 @@ namespace DuckGame
 
         public Material(Effect e) => _effect = (MTEffect)e;
 
+        private Effect _cachedParamEffect;
+        private EffectParameter _matrixTransformParam;
+        private EffectPass _singlePass;
+
+        internal void SetMatrixTransform(Matrix value)
+        {
+            Effect e = _effect?.effect;
+            if (e == null)
+                return;
+            if (!ReferenceEquals(e, _cachedParamEffect))
+                CacheEffectParams(e);
+            _matrixTransformParam?.SetValue((Microsoft.Xna.Framework.Matrix)value);
+        }
+
+        private void CacheEffectParams(Effect e)
+        {
+            _cachedParamEffect = e;
+            _matrixTransformParam = e.Parameters["MatrixTransform"];
+            EffectPassCollection passes = e.CurrentTechnique.Passes;
+            _singlePass = passes.Count == 1 ? passes[0] : null;
+        }
+
         public virtual void SetValue(string name, float value) => _effect?.effect.Parameters[name]?.SetValue(value);
 
         public virtual void SetValue(string name, Vec2 value) => _effect?.effect.Parameters[name]?.SetValue((Vector2)value);
@@ -38,7 +60,15 @@ namespace DuckGame
         {
             if (_effect == null || _effect.effect == null)
                 return;
-            foreach (EffectPass pass in _effect.effect.CurrentTechnique.Passes)
+            Effect e = _effect.effect;
+            if (!ReferenceEquals(e, _cachedParamEffect))
+                CacheEffectParams(e);
+            if (_singlePass != null && ReferenceEquals(e.CurrentTechnique.Passes[0], _singlePass))
+            {
+                _singlePass.Apply();
+                return;
+            }
+            foreach (EffectPass pass in e.CurrentTechnique.Passes)
                 pass.Apply();
         }
 

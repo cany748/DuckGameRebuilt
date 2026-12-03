@@ -43,11 +43,6 @@ namespace DuckGame
             Texture = null;
             Material = null;
             Depth = 0f;
-            vertexTL = default;
-            vertexTR = default;
-            vertexBL = default;
-            vertexBR = default;
-            prevx = prevy = prevdx = prevdy = prevw = prevh = prevsin = prevcos = 0f;
         }
 
         public MTSpriteBatchItem()
@@ -164,6 +159,50 @@ namespace DuckGame
             vertexBR.Position.X = x + (dx + w) * cos - (dy + h) * sin;
             vertexBR.Position.Y = y + (dx + w) * sin + (dy + h) * cos;
         }
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        public void SetAxisAligned(
+          float x,
+          float y,
+          float dx,
+          float dy,
+          float w,
+          float h,
+          Color color,
+          Vec2 texCoordTL,
+          Vec2 texCoordBR)
+        {
+            Microsoft.Xna.Framework.Color msc = (Microsoft.Xna.Framework.Color)color;
+            float x0 = x + dx;
+            float x1 = x + (dx + w);
+            float y0 = y + dy;
+            float y1 = y + (dy + h);
+            float z = Depth;
+            vertexTL.Position.X = x0;
+            vertexTL.Position.Y = y0;
+            vertexTL.Position.Z = z;
+            vertexTL.Color = msc;
+            vertexTL.TextureCoordinate.X = texCoordTL.x;
+            vertexTL.TextureCoordinate.Y = texCoordTL.y;
+            vertexTR.Position.X = x1;
+            vertexTR.Position.Y = y0;
+            vertexTR.Position.Z = z;
+            vertexTR.Color = msc;
+            vertexTR.TextureCoordinate.X = texCoordBR.x;
+            vertexTR.TextureCoordinate.Y = texCoordTL.y;
+            vertexBL.Position.X = x0;
+            vertexBL.Position.Y = y1;
+            vertexBL.Position.Z = z;
+            vertexBL.Color = msc;
+            vertexBL.TextureCoordinate.X = texCoordTL.x;
+            vertexBL.TextureCoordinate.Y = texCoordBR.y;
+            vertexBR.Position.X = x1;
+            vertexBR.Position.Y = y1;
+            vertexBR.Position.Z = z;
+            vertexBR.Color = msc;
+            vertexBR.TextureCoordinate.X = texCoordBR.x;
+            vertexBR.TextureCoordinate.Y = texCoordBR.y;
+        }
+
         public void Set(
           float x,
           float y,
@@ -177,36 +216,39 @@ namespace DuckGame
           Vec2 texCoordTL,
           Vec2 texCoordBR)
         {
-            prevx = x;
-            prevy = y;
-            prevdx = dx;
-            prevdy = dy;
-            prevw = w;
-            prevh = h;
-            prevsin = sin;
-            prevcos = cos;
             Microsoft.Xna.Framework.Color msc = (Microsoft.Xna.Framework.Color)color;
-            vertexTL.Position.X = x + dx * cos - dy * sin;
-            vertexTL.Position.Y = y + dx * sin + dy * cos;
-            vertexTL.Position.Z = Depth;
+            float dxCos = dx * cos;
+            float dySin = dy * sin;
+            float dxSin = dx * sin;
+            float dyCos = dy * cos;
+            float dxw = dx + w;
+            float dyh = dy + h;
+            float dxwCos = dxw * cos;
+            float dxwSin = dxw * sin;
+            float dyhSin = dyh * sin;
+            float dyhCos = dyh * cos;
+            float z = Depth;
+            vertexTL.Position.X = x + dxCos - dySin;
+            vertexTL.Position.Y = y + dxSin + dyCos;
+            vertexTL.Position.Z = z;
             vertexTL.Color = msc;
             vertexTL.TextureCoordinate.X = texCoordTL.x;
             vertexTL.TextureCoordinate.Y = texCoordTL.y;
-            vertexTR.Position.X = x + (dx + w) * cos - dy * sin;
-            vertexTR.Position.Y = y + (dx + w) * sin + dy * cos;
-            vertexTR.Position.Z = Depth;
+            vertexTR.Position.X = x + dxwCos - dySin;
+            vertexTR.Position.Y = y + dxwSin + dyCos;
+            vertexTR.Position.Z = z;
             vertexTR.Color = msc;
             vertexTR.TextureCoordinate.X = texCoordBR.x;
             vertexTR.TextureCoordinate.Y = texCoordTL.y;
-            vertexBL.Position.X = x + dx * cos - (dy + h) * sin;
-            vertexBL.Position.Y = y + dx * sin + (dy + h) * cos;
-            vertexBL.Position.Z = Depth;
+            vertexBL.Position.X = x + dxCos - dyhSin;
+            vertexBL.Position.Y = y + dxSin + dyhCos;
+            vertexBL.Position.Z = z;
             vertexBL.Color = msc;
             vertexBL.TextureCoordinate.X = texCoordTL.x;
             vertexBL.TextureCoordinate.Y = texCoordBR.y;
-            vertexBR.Position.X = x + (dx + w) * cos - (dy + h) * sin;
-            vertexBR.Position.Y = y + (dx + w) * sin + (dy + h) * cos;
-            vertexBR.Position.Z = Depth;
+            vertexBR.Position.X = x + dxwCos - dyhSin;
+            vertexBR.Position.Y = y + dxwSin + dyhCos;
+            vertexBR.Position.Z = z;
             vertexBR.Color = msc;
             vertexBR.TextureCoordinate.X = texCoordBR.x;
             vertexBR.TextureCoordinate.Y = texCoordBR.y;

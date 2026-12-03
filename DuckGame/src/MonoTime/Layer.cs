@@ -374,7 +374,9 @@ namespace DuckGame
                 DevConsole.Log("|DGRED|Layer.Begin exception: " + ex.Message);
             }
             Graphics.ResetSpanAdjust();
-            Effect effect = _core._basicEffect;
+            // basic.fx's pixel shaders are identical to SpriteEffect.fx; passing null avoids applying
+            // both SpriteEffect and basic.fx on every normal layer (and avoids MTEffect dictionary lookup).
+            MTEffect effect = Recorder.currentRecording != null ? _core._basicEffect : null;
             Vec3 fade = new Vec3(Graphics.fade * _fade * (1f - _darken)) * colorMul;
             Vec3 fadeAdd = _colorAdd + new Vec3(_fadeAdd) + new Vec3(Graphics.flashAddRenderValue) * flashAddInfluence + new Vec3(Graphics.fadeAddRenderValue) - new Vec3(darken);
             fadeAdd = new Vec3(Maths.Clamp(fadeAdd.x, -1f, 1f), Maths.Clamp(fadeAdd.y, -1f, 1f), Maths.Clamp(fadeAdd.z, -1f, 1f));
@@ -390,9 +392,9 @@ namespace DuckGame
             if (_effect != null)
             {
                 effect = _effect;
-                EffectParameter p = effect.Parameters["fade"];
+                EffectParameter p = _effect.Parameters["fade"];
                 if (p != null) p.SetValue(fade);
-                p = effect.Parameters["add"];
+                p = _effect.Parameters["add"];
                 if (p != null) p.SetValue(fadeAdd);
             }
             else
@@ -401,18 +403,18 @@ namespace DuckGame
                 if (fade != Vec3.One && fadeLen > 0.001f)
                 {
                     effect = _core._basicEffectFadeAdd;
-                    effect.Parameters["fade"].SetValue(fade);
-                    effect.Parameters["add"].SetValue(fadeAdd);
+                    _core._fadeAddFadeParam.SetValue(fade);
+                    _core._fadeAddAddParam.SetValue(fadeAdd);
                 }
                 else if (fade != Vec3.One)
                 {
                     effect = _core._basicEffectFade;
-                    effect.Parameters["fade"].SetValue(fade);
+                    _core._fadeFadeParam.SetValue(fade);
                 }
                 else if (fadeLen > 0.001f)
                 {
                     effect = _core._basicEffectAdd;
-                    effect.Parameters["add"].SetValue(fadeAdd);
+                    _core._addAddParam.SetValue(fadeAdd);
                 }
                 if (doVirtualEffect && (Game == this || Foreground == this || Blocks == this || Background == this))
                 {
@@ -541,16 +543,17 @@ namespace DuckGame
             {
                 if (transparent)
                     Level.activeLevel.PreDrawLayer(this);
-                HashSet<Thing> transparent1 = _transparent;
-                HashSet<Thing> opaque = _opaque;
-                if (_shareDrawObjects != null)
-                {
-                    transparent1 = _shareDrawObjects._transparent;
-                    opaque = _shareDrawObjects._opaque;
-                }
+                DrawList sourceList = _shareDrawObjects ?? this;
+                HashSet<Thing> transparent1 = sourceList == this ? _transparent : _shareDrawObjects._transparent;
+                HashSet<Thing> opaque = sourceList == this ? _opaque : _shareDrawObjects._opaque;
+                QuadTreeObjectList.ThingSlot[] transparentArr = null;
+                int transparentCount = 0;
 #if SWITCH
                 if (transparent && !skipDrawing)
-                    transparent1 = StaticLayerCache.Draw(this, transparent1);
+                    transparentArr = StaticLayerCache.DrawArray(this, transparent1, sourceList, out transparentCount);
+#else
+                if (transparent && !skipDrawing)
+                    transparentArr = sourceList.GetTransparentArray(out transparentCount);
 #endif
                 if (!skipDrawing)
                 {
@@ -570,19 +573,27 @@ namespace DuckGame
                                 bottom -= 1;
                                 right += 1;
                                 left -= 1;
-                                foreach (Thing thing in transparent1)
+                                for (int idx = 0; idx < transparentCount; ++idx)
                                 {
-                                    bool inbox = false;
-                                    foreach (Vec2 vec2 in thing.Buckets)
+                                    Thing thing = transparentArr[idx].Item;
+                                    thing.currentlyDrawing = false;
+                                    if (!thing.visible || (thing.ghostObject != null && !thing.ghostObject.IsInitialized()))
+                                        continue;
+                                    bool inbox = thing.Buckets.Length == 0 || thing.owner != null || !thing.shouldbegraphicculled || thing.layer == Foreground;
+                                    if (!inbox)
                                     {
-                                        inbox = vec2.x <= right && vec2.x >= left && vec2.y <= top && vec2.y >= bottom;
-                                        if (inbox)
+                                        Vec2[] tb = thing.Buckets;
+                                        for (int bi = 0; bi < tb.Length; ++bi)
                                         {
-                                            break;
+                                            Vec2 vec2 = tb[bi];
+                                            if (vec2.x <= right && vec2.x >= left && vec2.y <= top && vec2.y >= bottom)
+                                            {
+                                                inbox = true;
+                                                break;
+                                            }
                                         }
                                     }
-                                    thing.currentlyDrawing = false;
-                                    if ((inbox || thing.Buckets.Length == 0 || thing.owner != null || !thing.shouldbegraphicculled || thing.layer == Foreground) && thing.visible && (thing.ghostObject == null || thing.ghostObject.IsInitialized()))
+                                    if (inbox)
                                     {
                                         thing.currentlyDrawing = true;
                                         if (_perspective)
@@ -614,8 +625,9 @@ namespace DuckGame
                             }
                             else
                             {
-                                foreach (Thing thing in transparent1)
+                                for (int idx = 0; idx < transparentCount; ++idx)
                                 {
+                                    Thing thing = transparentArr[idx].Item;
                                     thing.currentlyDrawing = false;
                                     if (thing.visible && (thing.ghostObject == null || thing.ghostObject.IsInitialized()))
                                     {
@@ -650,8 +662,9 @@ namespace DuckGame
                             }
                             if (DevConsole.showCollision)
                             {
-                                foreach (Thing thing in transparent1)
+                                for (int idx = 0; idx < transparentCount; ++idx)
                                 {
+                                    Thing thing = transparentArr[idx].Item;
                                     if (thing.visible)
                                         thing.DrawCollision();
                                 }
@@ -659,8 +672,9 @@ namespace DuckGame
                         }
                         else if (this == Lighting)
                         {
-                            foreach (Thing thing in transparent1)
+                            for (int idx = 0; idx < transparentCount; ++idx)
                             {
+                                Thing thing = transparentArr[idx].Item;
                                 if (thing.visible)
                                 {
                                     thing.DoDraw();
@@ -682,21 +696,29 @@ namespace DuckGame
                                 bottom -= 1;
                                 right += 1;
                                 left -= 1;
-                                foreach (Thing thing in transparent1)
+                                for (int idx = 0; idx < transparentCount; ++idx)
                                 {
-                                    bool flag = false;
-                                    foreach (Vec2 vec2 in thing.Buckets)
+                                    Thing thing = transparentArr[idx].Item;
+                                    thing.currentlyDrawing = false;
+                                    if (!thing.visible)
+                                        continue;
+                                    bool flag = thing.Buckets.Length == 0 || thing.owner != null || !thing.shouldbegraphicculled || thing.layer == Foreground;
+                                    if (!flag)
                                     {
-                                        flag = vec2.x <= right && vec2.x >= left && vec2.y <= top && vec2.y >= bottom;
-                                        if (flag)
+                                        Vec2[] tb = thing.Buckets;
+                                        for (int bi = 0; bi < tb.Length; ++bi)
                                         {
-                                            break;
+                                            Vec2 vec2 = tb[bi];
+                                            if (vec2.x <= right && vec2.x >= left && vec2.y <= top && vec2.y >= bottom)
+                                            {
+                                                flag = true;
+                                                break;
+                                            }
                                         }
                                     }
-                                    thing.currentlyDrawing = false;
-                                    if ((flag || thing.Buckets.Length == 0 || thing.owner != null || !thing.shouldbegraphicculled || thing.layer == Foreground) && thing.visible)
+                                    if (flag)
                                     {
-                                        thing.currentlyDrawing = true; //this implementation is a bit dumber but it works -Lucky
+                                        thing.currentlyDrawing = true;
                                         if (_perspective)
                                         {
                                             Vec2 position = thing.position;
@@ -727,8 +749,9 @@ namespace DuckGame
                             }
                             else
                             {
-                                foreach (Thing thing in transparent1)
+                                for (int idx = 0; idx < transparentCount; ++idx)
                                 {
+                                    Thing thing = transparentArr[idx].Item;
                                     thing.currentlyDrawing = false;
                                     if (thing.visible)
                                     {
@@ -762,8 +785,9 @@ namespace DuckGame
                             }
                             if (DevConsole.showCollision)
                             {
-                                foreach (Thing thing in transparent1)
+                                for (int idx = 0; idx < transparentCount; ++idx)
                                 {
+                                    Thing thing = transparentArr[idx].Item;
                                     if (thing.visible)
                                         thing.DrawCollision();
                                 }
