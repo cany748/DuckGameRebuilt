@@ -20,10 +20,10 @@
 #define SAMPLE_RATE 48000
 #define CHANNELS 2
 #define FRAME_SAMPLES 240 /* one audren frame at 48 kHz */
-/* Two 5 ms frames: one playing, one queued. A sound started by the game reaches the speaker within about
- * 10-15 ms (one frame at 60 FPS) plus the renderer's own output stage. */
-#define BUFFER_COUNT 2
-#define THREAD_PRIORITY 0x2B /* just above the default 0x2C used by the game threads */
+/* Three 5 ms frames: one playing, two queued (10-15 ms latency, strictly under one 60 FPS video frame),
+ * with 10 ms jitter headroom so SFX lock bursts or heavy mixing on Core 2 never underrun. */
+#define BUFFER_COUNT 3
+#define THREAD_PRIORITY 0x20 /* high priority so GC / music workers on cores 1-2 do not preempt audio mixing */
 #define THREAD_CORE 2
 
 enum
@@ -84,8 +84,20 @@ static void fill_buffer(SwitchAudioDevice *dev, int index)
 static void audio_thread(void *arg)
 {
     SwitchAudioDevice *dev = arg;
+    for (int i = 0; i < BUFFER_COUNT; i++)
+        fill_buffer(dev, i);
+    if (!audrvVoiceIsPlaying(&dev->driver, 0))
+        audrvVoiceStart(&dev->driver, 0);
+    audrvUpdate(&dev->driver);
+
     while (atomic_load(&dev->running))
     {
+        // Wait for the 5 ms renderer frame, then immediately pull updated Done states from the DSP
+        // before inspecting buffers[i].state; otherwise Done is noticed one 5 ms frame too late and
+        // a 2-buffer queue starves on every cycle.
+        audrenWaitFrame();
+        audrvUpdate(&dev->driver);
+
         int queued = 0;
         for (int i = 0; i < BUFFER_COUNT; i++)
         {
@@ -98,11 +110,12 @@ static void audio_thread(void *arg)
         }
         if (queued == BUFFER_COUNT)
             atomic_fetch_add(&starved_updates, 1);
-        if (!audrvVoiceIsPlaying(&dev->driver, 0))
-            audrvVoiceStart(&dev->driver, 0);
-        audrvUpdate(&dev->driver);
-        // Always wait: bounds the loop to the renderer's 5 ms frame even if something is off.
-        audrenWaitFrame();
+        if (queued > 0)
+        {
+            if (!audrvVoiceIsPlaying(&dev->driver, 0))
+                audrvVoiceStart(&dev->driver, 0);
+            audrvUpdate(&dev->driver);
+        }
     }
 }
 
