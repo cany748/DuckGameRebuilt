@@ -253,8 +253,7 @@ namespace DuckGame
                 if (_sleeping && !value)
                 {
                     _sleeping = value;
-                    foreach (PhysicsObject physicsObject in Level.CheckLineAll<PhysicsObject>(topLeft + new Vec2(0f, -4f), topRight + new Vec2(0f, -4f)))
-                        physicsObject.sleeping = false;
+                    Level.current.things.WakeLinePhysicsObjects(topLeft + new Vec2(0f, -4f), topRight + new Vec2(0f, -4f));
                 }
                 _sleeping = value;
             }

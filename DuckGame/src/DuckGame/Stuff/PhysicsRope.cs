@@ -14,6 +14,7 @@ namespace DuckGame
         protected Sprite _beam;
         private bool _root;
         private List<PhysicsRopeSection> _nodes = new List<PhysicsRopeSection>();
+        private PhysicsRopeSection[] _nodesArr;
         private int _divisions = 10;
         private float _length = 0.5f;
         private float _lenDiv;
@@ -57,10 +58,13 @@ namespace DuckGame
             _length = length.value / 6.5f;
             _divisions = (int)(length.value * 16 / 8);
             _lenDiv = _length / _divisions;
+            _nodesArr = new PhysicsRopeSection[_divisions + 1];
             for (int index = 0; index <= _divisions; ++index)
             {
-                _nodes.Add(new PhysicsRopeSection(x + _lenDiv * index, y, this));
-                Level.Add(_nodes[_nodes.Count - 1]);
+                PhysicsRopeSection section = new PhysicsRopeSection(x + _lenDiv * index, y, this);
+                _nodes.Add(section);
+                _nodesArr[index] = section;
+                Level.Add(section);
             }
         }
 
@@ -182,34 +186,45 @@ namespace DuckGame
             base.Update();
             if (_nodes.Count == 0)
                 return;
+            PhysicsRopeSection[] nodes = _nodesArr;
+            int divisions = _divisions;
             UpdateVineProgress();
-            _nodes[0].position = position;
-            foreach (PhysicsRopeSection node in _nodes)
+            nodes[0].position = position;
+            float grav = _gravity;
+            for (int index = 0; index <= divisions; ++index)
             {
-                node.accel.y = _gravity;
+                PhysicsRopeSection node = nodes[index];
+                node.accel.y = grav;
                 node.calcPos = node.position;
             }
-            for (int index = 1; index <= _divisions; ++index)
+            for (int index = 1; index <= divisions; ++index)
             {
-                float x = _nodes[index].position.x;
-                _nodes[index].calcPos.x += (float)(0.999f * _nodes[index].calcPos.x - 0.999f * _nodes[index].tempPos.x) + _nodes[index].accel.x;
-                float y = _nodes[index].position.y;
-                _nodes[index].calcPos.y += (float)(0.999f * _nodes[index].calcPos.y - 0.999f * _nodes[index].tempPos.y) + _nodes[index].accel.y;
-                _nodes[index].tempPos.x = x;
-                _nodes[index].tempPos.y = y;
+                PhysicsRopeSection node = nodes[index];
+                float x = node.position.x;
+                node.calcPos.x += (float)(0.999f * node.calcPos.x - 0.999f * node.tempPos.x) + node.accel.x;
+                float y = node.position.y;
+                node.calcPos.y += (float)(0.999f * node.calcPos.y - 0.999f * node.tempPos.y) + node.accel.y;
+                node.tempPos.x = x;
+                node.tempPos.y = y;
             }
-            for (int index1 = 1; index1 <= _divisions; ++index1)
+            float lenDiv = _lenDiv;
+            for (int index1 = 1; index1 <= divisions; ++index1)
             {
-                for (int index2 = 1; index2 <= _divisions; ++index2)
+                PhysicsRopeSection prev = nodes[0];
+                for (int index2 = 1; index2 <= divisions; ++index2)
                 {
-                    float num1 = (float)((_nodes[index2].calcPos.x - _nodes[index2 - 1].calcPos.x) / 100);
-                    float num2 = (float)((_nodes[index2].calcPos.y - _nodes[index2 - 1].calcPos.y) / 100);
+                    PhysicsRopeSection cur = nodes[index2];
+                    float num1 = (float)((cur.calcPos.x - prev.calcPos.x) / 100);
+                    float num2 = (float)((cur.calcPos.y - prev.calcPos.y) / 100);
                     float num3 = (float)Math.Sqrt(num1 * num1 + num2 * num2);
-                    float num4 = (float)((num3 - _lenDiv) * 50);
-                    _nodes[index2].calcPos.x -= num1 / num3 * num4;
-                    _nodes[index2].calcPos.y -= num2 / num3 * num4;
-                    _nodes[index2 - 1].calcPos.x += num1 / num3 * num4;
-                    _nodes[index2 - 1].calcPos.y += num2 / num3 * num4;
+                    float num4 = (float)((num3 - lenDiv) * 50);
+                    float dx = num1 / num3 * num4;
+                    float dy = num2 / num3 * num4;
+                    cur.calcPos.x -= dx;
+                    cur.calcPos.y -= dy;
+                    prev.calcPos.x += dx;
+                    prev.calcPos.y += dy;
+                    prev = cur;
                 }
             }
             Vine highestVine = this.highestVine;

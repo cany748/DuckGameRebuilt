@@ -2008,12 +2008,7 @@ namespace DuckGame
         public IEnumerable<T> CollisionLineAll<T>(Vec2 p1, Vec2 p2)
         {
             List<object> nextCollisionList = GetNextCollisionList();
-            Type key = typeof(T);
-            foreach (Thing thing in things.CollisionLineAll(p1, p2, key))
-            {
-                if (!thing.removeFromLevel && Collision.Line(p1, p2, thing))
-                    nextCollisionList.Add(thing);
-            }
+            things.CollisionLineAllInto(p1, p2, TypeId<T>.Id, nextCollisionList);
             return nextCollisionList.Cast<T>();
         }
 

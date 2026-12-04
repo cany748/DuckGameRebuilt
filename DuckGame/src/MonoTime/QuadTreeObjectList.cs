@@ -103,6 +103,15 @@ namespace DuckGame
             _useTree = tree;
         }
 
+        internal void Reserve(int expectedThings)
+        {
+            if (expectedThings > 64)
+            {
+                _bigList.EnsureCapacity(expectedThings);
+                _addThings.EnsureCapacity(expectedThings);
+            }
+        }
+
         public List<Thing> ToList()
         {
             List<Thing> list = new List<Thing>();
@@ -361,15 +370,14 @@ namespace DuckGame
             public CellList List;
         }
 
-        // Inverted per-type spatial grid: one flat 64x32 cell window (6400x3200 world px) centered on the
-        // first registered thing of that type, plus an open-addressed long-keyed overflow table for far cells.
-        // Eliminates both Dictionary<Vec2, ...> and Dictionary<int, List<Thing>> lookups (and Mono's virtual
-        // GenericEqualityComparer<int>.Equals) from every collision query.
+        // Inverted per-type spatial grid: one flat 32x16 cell window (3200x1600 world px, 4 KB) centered on
+        // the first registered thing of that type, plus an open-addressed long-keyed overflow table for far
+        // cells. Eliminates Dictionary<Vec2, ...> and Dictionary<int, List<Thing>> lookups from every query.
         internal sealed class TypeCellGrid
         {
-            public const int Width = 64;
-            public const int Height = 32;
-            public const int Shift = 6;
+            public const int Width = 32;
+            public const int Height = 16;
+            public const int Shift = 5;
             public int OriginX;
             public int OriginY;
             public bool HasOrigin;
@@ -686,6 +694,132 @@ namespace DuckGame
             return null;
         }
 
+        public void CollisionLineAllInto(Vec2 p1, Vec2 p2, int typeId, List<object> into)
+        {
+            TypeCellGrid grid = GetGrid(typeId);
+            if (grid == null)
+                return;
+            int y0 = (int)((p2.y + offset) / cellsize);
+            int y1 = (int)((p1.y + offset) / cellsize);
+            int x0 = (int)((p2.x + offset) / cellsize);
+            int x1 = (int)((p1.x + offset) / cellsize);
+            int top = y1 < y0 ? y1 : y0;
+            int bottom = y0 < y1 ? y1 : y0;
+            int left = x1 < x0 ? x1 : x0;
+            int right = x0 < x1 ? x1 : x0;
+            if (LineLeniancy != 0)
+            {
+                top -= LineLeniancy;
+                bottom += LineLeniancy;
+                left -= LineLeniancy;
+                right += LineLeniancy;
+            }
+            if (left == right && top == bottom)
+            {
+                CellList cellThings = grid.Get(left, top);
+                if (cellThings != null)
+                {
+                    ThingSlot[] items = cellThings.Items;
+                    int count = cellThings.Count;
+                    for (int i = 0; i < count; i++)
+                    {
+                        Thing item = items[i].Item;
+                        if (!item.removeFromLevel && Collision.Line(p1, p2, item))
+                            into.Add(item);
+                    }
+                }
+                return;
+            }
+            if (_queryIds > Int32.MaxValue - 1)
+                _queryIds = 0;
+            int queryId = _queryIds++;
+            for (int x = left; x <= right; x++)
+            {
+                for (int y = top; y <= bottom; y++)
+                {
+                    CellList cellThings = grid.Get(x, y);
+                    if (cellThings != null)
+                    {
+                        ThingSlot[] items = cellThings.Items;
+                        int count = cellThings.Count;
+                        for (int i = 0; i < count; i++)
+                        {
+                            Thing item = items[i].Item;
+                            if (item._queryId != queryId)
+                            {
+                                item._queryId = queryId;
+                                if (!item.removeFromLevel && Collision.Line(p1, p2, item))
+                                    into.Add(item);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        internal void WakeLinePhysicsObjects(Vec2 p1, Vec2 p2)
+        {
+            TypeCellGrid grid = GetGrid(TypeId<PhysicsObject>.Id);
+            if (grid == null)
+                return;
+            int y0 = (int)((p2.y + offset) / cellsize);
+            int y1 = (int)((p1.y + offset) / cellsize);
+            int x0 = (int)((p2.x + offset) / cellsize);
+            int x1 = (int)((p1.x + offset) / cellsize);
+            int top = y1 < y0 ? y1 : y0;
+            int bottom = y0 < y1 ? y1 : y0;
+            int left = x1 < x0 ? x1 : x0;
+            int right = x0 < x1 ? x1 : x0;
+            if (LineLeniancy != 0)
+            {
+                top -= LineLeniancy;
+                bottom += LineLeniancy;
+                left -= LineLeniancy;
+                right += LineLeniancy;
+            }
+            if (left == right && top == bottom)
+            {
+                CellList cellThings = grid.Get(left, top);
+                if (cellThings != null)
+                {
+                    ThingSlot[] items = cellThings.Items;
+                    int count = cellThings.Count;
+                    for (int i = 0; i < count; i++)
+                    {
+                        Thing item = items[i].Item;
+                        if (!item.removeFromLevel && ((PhysicsObject)item).sleeping && Collision.Line(p1, p2, item))
+                            ((PhysicsObject)item).sleeping = false;
+                    }
+                }
+                return;
+            }
+            if (_queryIds > Int32.MaxValue - 1)
+                _queryIds = 0;
+            int queryId = _queryIds++;
+            for (int x = left; x <= right; x++)
+            {
+                for (int y = top; y <= bottom; y++)
+                {
+                    CellList cellThings = grid.Get(x, y);
+                    if (cellThings != null)
+                    {
+                        ThingSlot[] items = cellThings.Items;
+                        int count = cellThings.Count;
+                        for (int i = 0; i < count; i++)
+                        {
+                            Thing item = items[i].Item;
+                            if (item._queryId != queryId)
+                            {
+                                item._queryId = queryId;
+                                if (!item.removeFromLevel && ((PhysicsObject)item).sleeping && Collision.Line(p1, p2, item))
+                                    ((PhysicsObject)item).sleeping = false;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         public IEnumerable<Thing> GetThings(Vec2 p1, Vec2 p2, Type t) //Line
         {
             TypeCellGrid grid = GetGrid(TypeIndex.Get(t));
@@ -883,21 +1017,16 @@ namespace DuckGame
             TypeCellGrid grid = GetGrid(typeId);
             if (grid == null)
                 return null;
-            float width = p1.x - p2.x;
-            float height = p1.y - p2.y;
-            width = width > 0 ? width : -width;
-            height = height > 0 ? height : -height;
-            width += cellsize * 2;
-            height += cellsize * 2;
-            Vec2 position = new Vec2(p1.x + (width / 2), p1.y + (height / 2));
-            if (float.IsNaN(width) || float.IsNaN(height))
+            float minX = p1.x < p2.x ? p1.x : p2.x;
+            float maxX = p1.x < p2.x ? p2.x : p1.x;
+            float minY = p1.y < p2.y ? p1.y : p2.y;
+            float maxY = p1.y < p2.y ? p2.y : p1.y;
+            if (float.IsNaN(minX) || float.IsNaN(maxX) || float.IsNaN(minY) || float.IsNaN(maxY))
                 return null;
-            height = height * 0.5f;
-            width = width * 0.5f;
-            int top = (int)((position.y + height + offset) / cellsize);
-            int bottom = (int)((position.y - height + offset) / cellsize);
-            int right = (int)((position.x + width + offset) / cellsize);
-            int left = (int)((position.x - width + offset) / cellsize);
+            int left = (int)((minX - 16f + offset) / cellsize);
+            int right = (int)((maxX + 16f + offset) / cellsize);
+            int bottom = (int)((minY - 16f + offset) / cellsize);
+            int top = (int)((maxY + 16f + offset) / cellsize);
             if (left == right && top == bottom)
             {
                 CellList cellThings = grid.Get(left, bottom);
@@ -951,21 +1080,16 @@ namespace DuckGame
             TypeCellGrid grid = GetGrid(TypeId<MaterialThing>.Id);
             if (grid == null)
                 return;
-            float width = p1.x - p2.x;
-            float height = p1.y - p2.y;
-            width = width > 0 ? width : -width;
-            height = height > 0 ? height : -height;
-            width += cellsize * 2;
-            height += cellsize * 2;
-            Vec2 position = new Vec2(p1.x + (width / 2), p1.y + (height / 2));
-            if (float.IsNaN(width) || float.IsNaN(height))
+            float minX = p1.x < p2.x ? p1.x : p2.x;
+            float maxX = p1.x < p2.x ? p2.x : p1.x;
+            float minY = p1.y < p2.y ? p1.y : p2.y;
+            float maxY = p1.y < p2.y ? p2.y : p1.y;
+            if (float.IsNaN(minX) || float.IsNaN(maxX) || float.IsNaN(minY) || float.IsNaN(maxY))
                 return;
-            height = height * 0.5f;
-            width = width * 0.5f;
-            int top = (int)((position.y + height + offset) / cellsize);
-            int bottom = (int)((position.y - height + offset) / cellsize);
-            int right = (int)((position.x + width + offset) / cellsize);
-            int left = (int)((position.x - width + offset) / cellsize);
+            int left = (int)((minX - 16f + offset) / cellsize);
+            int right = (int)((maxX + 16f + offset) / cellsize);
+            int bottom = (int)((minY - 16f + offset) / cellsize);
+            int top = (int)((maxY + 16f + offset) / cellsize);
             MaterialThingSlot[] dst = into;
             int written = 0;
             if (left == right && top == bottom)
@@ -1035,21 +1159,16 @@ namespace DuckGame
             TypeCellGrid grid = GetGrid(typeId);
             if (grid == null)
                 return;
-            float width = p1.x - p2.x;
-            float height = p1.y - p2.y;
-            width = width > 0 ? width : -width;
-            height = height > 0 ? height : -height;
-            width += cellsize * 2;
-            height += cellsize * 2;
-            Vec2 position = new Vec2(p1.x + (width / 2), p1.y + (height / 2));
-            if (float.IsNaN(width) || float.IsNaN(height))
+            float minX = p1.x < p2.x ? p1.x : p2.x;
+            float maxX = p1.x < p2.x ? p2.x : p1.x;
+            float minY = p1.y < p2.y ? p1.y : p2.y;
+            float maxY = p1.y < p2.y ? p2.y : p1.y;
+            if (float.IsNaN(minX) || float.IsNaN(maxX) || float.IsNaN(minY) || float.IsNaN(maxY))
                 return;
-            height = height * 0.5f;
-            width = width * 0.5f;
-            int top = (int)((position.y + height + offset) / cellsize);
-            int bottom = (int)((position.y - height + offset) / cellsize);
-            int right = (int)((position.x + width + offset) / cellsize);
-            int left = (int)((position.x - width + offset) / cellsize);
+            int left = (int)((minX - 16f + offset) / cellsize);
+            int right = (int)((maxX + 16f + offset) / cellsize);
+            int bottom = (int)((minY - 16f + offset) / cellsize);
+            int top = (int)((maxY + 16f + offset) / cellsize);
             if (left == right && top == bottom)
             {
                 CellList cellThings = grid.Get(left, bottom);
