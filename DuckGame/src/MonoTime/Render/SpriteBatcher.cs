@@ -584,10 +584,17 @@ namespace DuckGame
             for (int i = 0; i < used; i++)
             {
                 MTSpriteBatchItem item = arena[i].Item;
-                if (item.retained || item.Material != null)
+                if (item.retained)
                 {
                     arena[i].Item = null;
                     continue;
+                }
+                if (item.Material != null)
+                {
+                    item.Material.batchItem = null;
+                    item.Material = null;
+                    item.NormalTexture = null;
+                    item.MetaData = null;
                 }
                 item.Texture = null;
             }

@@ -79,12 +79,14 @@ namespace DuckGame
             get
             {
                 List<Profile> _active = new List<Profile>();
-                Profile[] profiles = Profiles.alllist.ToArray();
-                for (int i = 0; i < profiles.Length; i++)
+                List<Profile> profiles = Profiles.alllist;
+                int count = profiles.Count;
+                for (int i = 0; i < count; i++)
                 {
-                    if (profiles[i] != null && profiles[i].team != null)
+                    Profile p = profiles[i];
+                    if (p != null && p.team != null)
                     {
-                        _active.Add(profiles[i]);
+                        _active.Add(p);
                     }
                 }
                 return _active;
