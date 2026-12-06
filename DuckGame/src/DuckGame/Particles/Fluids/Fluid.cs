@@ -73,8 +73,10 @@ namespace DuckGame
                 Level.Remove(this);
                 active = false;
                 FluidPuddle p = null;
-                foreach (FluidPuddle puddle in Level.current.things[typeof(FluidPuddle)])
+                Thing[] puddles = Level.current.things.GetDynamicObjects(TypeId<FluidPuddle>.Id, typeof(FluidPuddle));
+                for (int i = 0; i < puddles.Length; i++)
                 {
+                    FluidPuddle puddle = (FluidPuddle)puddles[i];
                     if (x > puddle.left && x < puddle.right && Math.Abs(puddle.y - y) < 10f)
                     {
                         p = puddle;

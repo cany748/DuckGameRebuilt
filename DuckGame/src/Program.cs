@@ -1106,6 +1106,9 @@ namespace DuckGame
                         str1 = pException.ToString();
                     }
                 }
+#if SWITCH
+                Console.WriteLine("UNHANDLED CRASH:\n" + str1);
+#endif
                 try
                 {
                     if (pException is UnauthorizedAccessException && !DuckFile.appdataSave)

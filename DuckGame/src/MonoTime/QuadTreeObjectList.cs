@@ -757,6 +757,64 @@ namespace DuckGame
             }
         }
 
+        internal void WakeRectPhysicsObjects(Vec2 p1, Vec2 p2)
+        {
+            TypeCellGrid grid = GetGrid(TypeId<PhysicsObject>.Id);
+            if (grid == null)
+                return;
+            float minX = p1.x < p2.x ? p1.x : p2.x;
+            float maxX = p1.x < p2.x ? p2.x : p1.x;
+            float minY = p1.y < p2.y ? p1.y : p2.y;
+            float maxY = p1.y < p2.y ? p2.y : p1.y;
+            if (float.IsNaN(minX) || float.IsNaN(maxX) || float.IsNaN(minY) || float.IsNaN(maxY))
+                return;
+            int left = (int)((minX - 16f + offset) / cellsize);
+            int right = (int)((maxX + 16f + offset) / cellsize);
+            int bottom = (int)((minY - 16f + offset) / cellsize);
+            int top = (int)((maxY + 16f + offset) / cellsize);
+            if (left == right && top == bottom)
+            {
+                CellList cellThings = grid.Get(left, bottom);
+                if (cellThings != null)
+                {
+                    ThingSlot[] items = cellThings.Items;
+                    int count = cellThings.Count;
+                    for (int i = 0; i < count; i++)
+                    {
+                        Thing item = items[i].Item;
+                        if (!item.removeFromLevel && ((PhysicsObject)item).sleeping && item.OverlapsRect(p1, p2))
+                            ((PhysicsObject)item).sleeping = false;
+                    }
+                }
+                return;
+            }
+            if (_queryIds > Int32.MaxValue - 1)
+                _queryIds = 0;
+            int queryId = _queryIds++;
+            for (int x = left; x <= right; x++)
+            {
+                for (int y = bottom; y <= top; y++)
+                {
+                    CellList cellThings = grid.Get(x, y);
+                    if (cellThings != null)
+                    {
+                        ThingSlot[] items = cellThings.Items;
+                        int count = cellThings.Count;
+                        for (int i = 0; i < count; i++)
+                        {
+                            Thing item = items[i].Item;
+                            if (item._queryId != queryId)
+                            {
+                                item._queryId = queryId;
+                                if (!item.removeFromLevel && ((PhysicsObject)item).sleeping && item.OverlapsRect(p1, p2))
+                                    ((PhysicsObject)item).sleeping = false;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         internal void WakeLinePhysicsObjects(Vec2 p1, Vec2 p2)
         {
             TypeCellGrid grid = GetGrid(TypeId<PhysicsObject>.Id);

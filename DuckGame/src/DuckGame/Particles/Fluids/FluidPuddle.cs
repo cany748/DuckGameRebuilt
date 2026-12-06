@@ -22,7 +22,6 @@ namespace DuckGame
         private SpriteMap _lavaAlternate;
         private int _framesSinceFeed;
         private float _fireID;
-        private List<PhysicsObject> _coll;
         private float _fireRise;
         private int bubbleWait;
 
@@ -38,7 +37,6 @@ namespace DuckGame
             flammable = 0.9f;
             alpha = 0f;
             List<BlockCorner> groupCorners = b.GetGroupCorners();
-            _coll = new List<PhysicsObject>();
             _leftCorner = null;
             _rightCorner = null;
             foreach (BlockCorner blockCorner in groupCorners)
@@ -289,14 +287,11 @@ namespace DuckGame
                         bubbleWait = 0;
                     }
                 }
-                _coll.Clear();
-                Level.CheckRectAll(topLeft, bottomRight, _coll);
-                foreach (PhysicsObject physicsObject in _coll)
-                {
-                    physicsObject.sleeping = false;
-                }
+                Level.current.things.WakeRectPhysicsObjects(topLeft, bottomRight);
             }
-            FluidPuddle fluidPuddle = Level.CheckLine<FluidPuddle>(new Vec2(left, y), new Vec2(right, y), this);
+            FluidPuddle fluidPuddle = Level.current.things.GetDynamicObjects(TypeId<FluidPuddle>.Id, typeof(FluidPuddle)).Length > 1
+                ? Level.CheckLine<FluidPuddle>(new Vec2(left, y), new Vec2(right, y), this)
+                : null;
             if (fluidPuddle != null && fluidPuddle.data.amount < data.amount)
             {
                 fluidPuddle.active = false;
