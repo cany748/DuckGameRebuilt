@@ -626,11 +626,17 @@ namespace DuckGame
             pathString = pathString.Replace('\\', '/');
             string[] source = pathString.Split('/');
             string str = "";
-            if (Program.IsLinuxD || Program.isLinux)
+            int startIndex = 0;
+            if (source.Length > 0 && source[0].EndsWith(":"))
+            {
+                str = source[0] + "/";
+                startIndex = 1;
+            }
+            else if (Program.IsLinuxD || Program.isLinux)
             {
                 str = "/";
             }
-            for (int index = 0; index < source.Length; ++index)
+            for (int index = startIndex; index < source.Length; ++index)
             {
                 if (!(source[index] == "") && !(source[index] == "/") && (!(source[index].Contains('.') | ignoreLast) || index != source.Length - 1))
                 {

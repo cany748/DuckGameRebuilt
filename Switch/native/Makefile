@@ -50,7 +50,7 @@ CXXFLAGS	:= $(CFLAGS) -fno-rtti -fno-exceptions -std=c++17
 ASFLAGS	:=	-g $(ARCH)
 LDFLAGS	=	-specs=$(DEVKITPRO)/libnx/switch.specs -g $(ARCH) -Wl,-Map,$(notdir $*.map) \
 			-Wl,--wrap=mono_codeman_enable_write_ex -Wl,--wrap=mono_codeman_disable_write_ex \
-			-Wl,--wrap=threadCreate \
+			-Wl,--wrap=threadCreate -Wl,--wrap=getcwd -Wl,--wrap=mkdir \
 			-Wl,--wrap=FAudio_PlatformInit -Wl,--wrap=FAudio_PlatformQuit \
 			-Wl,--wrap=FAudio_PlatformGetDeviceCount -Wl,--wrap=FAudio_PlatformGetDeviceDetails \
 			-Wl,--wrap=FNA3D_DrawIndexedPrimitives -Wl,--wrap=FNA3D_DrawPrimitives \

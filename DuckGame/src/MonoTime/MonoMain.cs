@@ -784,7 +784,9 @@ namespace DuckGame
             base.OnExiting(sender, args);
             InvokeOnGameExitEvent(false);
             KillEverything();
+#if !SWITCH
             Process.GetCurrentProcess().Kill();
+#endif
         }
 
         private void DoLazyLoading()
