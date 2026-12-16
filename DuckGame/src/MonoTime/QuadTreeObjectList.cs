@@ -525,6 +525,44 @@ namespace DuckGame
             return grid.Get((int)((point.x + offset) / cellsize), (int)((point.y + offset) / cellsize));
         }
 
+        internal Thing CollisionPointFastBlock(float px, float py)
+        {
+            TypeCellGrid grid = GetGrid(TypeId<Block>.Id);
+            if (grid == null)
+                return null;
+            CellList cell = grid.Get((int)((px + offset) / cellsize), (int)((py + offset) / cellsize));
+            if (cell == null)
+                return null;
+            ThingSlot[] items = cell.Items;
+            int count = cell.Count;
+            for (int i = 0; i < count; i++)
+            {
+                Thing thing = items[i].Item;
+                if (!thing.removeFromLevel && thing.ContainsPoint(px, py))
+                    return thing;
+            }
+            return null;
+        }
+
+        internal FluidPuddle CollisionPointFluidPuddle(float px, float py)
+        {
+            TypeCellGrid grid = GetGrid(TypeId<FluidPuddle>.Id);
+            if (grid == null)
+                return null;
+            CellList cell = grid.Get((int)((px + offset) / cellsize), (int)((py + offset) / cellsize));
+            if (cell == null)
+                return null;
+            ThingSlot[] items = cell.Items;
+            int count = cell.Count;
+            for (int i = 0; i < count; i++)
+            {
+                Thing thing = items[i].Item;
+                if (!thing.removeFromLevel && thing.ContainsPoint(px, py))
+                    return System.Runtime.CompilerServices.Unsafe.As<FluidPuddle>(thing);
+            }
+            return null;
+        }
+
         public IEnumerable<Thing> GetThings(Vec2 Position, float width, float height, Type t)
         {
             if (float.IsNaN(width) || float.IsNaN(height))
@@ -762,10 +800,11 @@ namespace DuckGame
             TypeCellGrid grid = GetGrid(TypeId<PhysicsObject>.Id);
             if (grid == null)
                 return;
-            float minX = p1.x < p2.x ? p1.x : p2.x;
-            float maxX = p1.x < p2.x ? p2.x : p1.x;
-            float minY = p1.y < p2.y ? p1.y : p2.y;
-            float maxY = p1.y < p2.y ? p2.y : p1.y;
+            float p1x = p1.x, p1y = p1.y, p2x = p2.x, p2y = p2.y;
+            float minX = p1x < p2x ? p1x : p2x;
+            float maxX = p1x < p2x ? p2x : p1x;
+            float minY = p1y < p2y ? p1y : p2y;
+            float maxY = p1y < p2y ? p2y : p1y;
             if (float.IsNaN(minX) || float.IsNaN(maxX) || float.IsNaN(minY) || float.IsNaN(maxY))
                 return;
             int left = (int)((minX - 16f + offset) / cellsize);
@@ -781,9 +820,9 @@ namespace DuckGame
                     int count = cellThings.Count;
                     for (int i = 0; i < count; i++)
                     {
-                        Thing item = items[i].Item;
-                        if (!item.removeFromLevel && ((PhysicsObject)item).sleeping && item.OverlapsRect(p1, p2))
-                            ((PhysicsObject)item).sleeping = false;
+                        PhysicsObject po = System.Runtime.CompilerServices.Unsafe.As<PhysicsObject>(items[i].Item);
+                        if (po.sleeping && !po.removeFromLevel && po.OverlapsRect(p1x, p1y, p2x, p2y))
+                            po.sleeping = false;
                     }
                 }
                 return;
@@ -806,8 +845,9 @@ namespace DuckGame
                             if (item._queryId != queryId)
                             {
                                 item._queryId = queryId;
-                                if (!item.removeFromLevel && ((PhysicsObject)item).sleeping && item.OverlapsRect(p1, p2))
-                                    ((PhysicsObject)item).sleeping = false;
+                                PhysicsObject po = System.Runtime.CompilerServices.Unsafe.As<PhysicsObject>(item);
+                                if (po.sleeping && !po.removeFromLevel && po.OverlapsRect(p1x, p1y, p2x, p2y))
+                                    po.sleeping = false;
                             }
                         }
                     }
@@ -835,6 +875,10 @@ namespace DuckGame
                 left -= LineLeniancy;
                 right += LineLeniancy;
             }
+            bool horizontal = p1.y == p2.y;
+            float hMinX = p1.x <= p2.x ? p1.x : p2.x;
+            float hMaxX = p1.x <= p2.x ? p2.x : p1.x;
+            float hY = p1.y;
             if (left == right && top == bottom)
             {
                 CellList cellThings = grid.Get(left, top);
@@ -844,9 +888,9 @@ namespace DuckGame
                     int count = cellThings.Count;
                     for (int i = 0; i < count; i++)
                     {
-                        Thing item = items[i].Item;
-                        if (!item.removeFromLevel && ((PhysicsObject)item).sleeping && Collision.Line(p1, p2, item))
-                            ((PhysicsObject)item).sleeping = false;
+                        PhysicsObject po = System.Runtime.CompilerServices.Unsafe.As<PhysicsObject>(items[i].Item);
+                        if (po.sleeping && !po.removeFromLevel && (horizontal ? po.OverlapsHLine(hMinX, hMaxX, hY) : Collision.Line(p1, p2, po)))
+                            po.sleeping = false;
                     }
                 }
                 return;
@@ -869,8 +913,9 @@ namespace DuckGame
                             if (item._queryId != queryId)
                             {
                                 item._queryId = queryId;
-                                if (!item.removeFromLevel && ((PhysicsObject)item).sleeping && Collision.Line(p1, p2, item))
-                                    ((PhysicsObject)item).sleeping = false;
+                                PhysicsObject po = System.Runtime.CompilerServices.Unsafe.As<PhysicsObject>(item);
+                                if (po.sleeping && !po.removeFromLevel && (horizontal ? po.OverlapsHLine(hMinX, hMaxX, hY) : Collision.Line(p1, p2, po)))
+                                    po.sleeping = false;
                             }
                         }
                     }
@@ -930,6 +975,9 @@ namespace DuckGame
         
         public static float Leniancy = 9f;
         public static int LineLeniancy = 0;
+        private static bool IsNonCollidingParticle(Thing thing) =>
+            thing is Ember || thing is WaterSplash || thing is TinyBubble || thing is SmallSmoke || thing is Spark || thing is WoodDebris || thing is JetpackSmoke;
+
         public void UpdateObject(Thing thing)  //float size = Math.Max(Math.Max(thing.right - thing.left, thing.bottom - thing.top), 16);
         {
 
@@ -971,18 +1019,21 @@ namespace DuckGame
                 if (same)
                     return;
             }
-            int[] typeIds = GetBaseTypeIdsWithThing(thing.GetType());
-            for (int ti = 0; ti < typeIds.Length; ti++)
+            if (!IsNonCollidingParticle(thing))
             {
-                TypeCellGrid grid = GetOrCreateGrid(typeIds[ti]);
-                for (int ci = 0; ci < current.Length; ci++)
+                int[] typeIds = GetBaseTypeIdsWithThing(thing.GetType());
+                for (int ti = 0; ti < typeIds.Length; ti++)
                 {
-                    CellList cell = grid.Get((int)current[ci].x, (int)current[ci].y);
-                    cell?.RemoveIdentity(thing);
-                }
-                for (int ci = 0; ci < buckets.Length; ci++)
-                {
-                    grid.GetOrCreate((int)buckets[ci].x, (int)buckets[ci].y).Add(thing);
+                    TypeCellGrid grid = GetOrCreateGrid(typeIds[ti]);
+                    for (int ci = 0; ci < current.Length; ci++)
+                    {
+                        CellList cell = grid.Get((int)current[ci].x, (int)current[ci].y);
+                        cell?.RemoveIdentity(thing);
+                    }
+                    for (int ci = 0; ci < buckets.Length; ci++)
+                    {
+                        grid.GetOrCreate((int)buckets[ci].x, (int)buckets[ci].y).Add(thing);
+                    }
                 }
             }
             thing.Buckets = buckets;
@@ -1046,6 +1097,8 @@ namespace DuckGame
             Vec2[] buckets = GetIdForObjThing(thing.topLeft, thing.bottomRight);
             thing.Buckets = buckets;
             thing.oldposition = thing.position;
+            if (IsNonCollidingParticle(thing))
+                return;
             int[] typeIds = GetBaseTypeIdsWithThing(thing.GetType());
             for (int ti = 0; ti < typeIds.Length; ti++)
             {
@@ -1132,16 +1185,17 @@ namespace DuckGame
         // Non-generic MaterialThing rect query writing into a struct-wrapped slot array: eliminates Mono's
         // virt_stelemref_class_small_idepth (and its dmb ish barrier), castclass_with_cache, and rgctx
         // overhead from the hot PhysicsObject.UpdatePhysics() sweeps.
-        internal void CollisionRectAllMaterial(Vec2 p1, Vec2 p2, ref MaterialThingSlot[] into, out int outCount)
+        internal void CollisionRectAllMaterial(Vec2 p1, Vec2 p2, MaterialThing ignore, ref MaterialThingSlot[] into, out int outCount)
         {
             outCount = 0;
             TypeCellGrid grid = GetGrid(TypeId<MaterialThing>.Id);
             if (grid == null)
                 return;
-            float minX = p1.x < p2.x ? p1.x : p2.x;
-            float maxX = p1.x < p2.x ? p2.x : p1.x;
-            float minY = p1.y < p2.y ? p1.y : p2.y;
-            float maxY = p1.y < p2.y ? p2.y : p1.y;
+            float p1x = p1.x, p1y = p1.y, p2x = p2.x, p2y = p2.y;
+            float minX = p1x < p2x ? p1x : p2x;
+            float maxX = p1x < p2x ? p2x : p1x;
+            float minY = p1y < p2y ? p1y : p2y;
+            float maxY = p1y < p2y ? p2y : p1y;
             if (float.IsNaN(minX) || float.IsNaN(maxX) || float.IsNaN(minY) || float.IsNaN(maxY))
                 return;
             int left = (int)((minX - 16f + offset) / cellsize);
@@ -1160,14 +1214,14 @@ namespace DuckGame
                     for (int i = 0; i < count; i++)
                     {
                         Thing item = items[i].Item;
-                        if (!item.removeFromLevel && item.OverlapsRect(p1, p2))
+                        if (!ReferenceEquals(item, ignore) && !item.removeFromLevel && item.OverlapsRect(p1x, p1y, p2x, p2y))
                         {
                             if (dst == null || written == dst.Length)
                             {
                                 Array.Resize(ref dst, dst == null ? 16 : dst.Length * 2);
                                 into = dst;
                             }
-                            dst[written++].Item = (MaterialThing)item;
+                            dst[written++].Item = System.Runtime.CompilerServices.Unsafe.As<MaterialThing>(item);
                         }
                     }
                 }
@@ -1192,14 +1246,87 @@ namespace DuckGame
                             if (item._queryId != queryId)
                             {
                                 item._queryId = queryId;
-                                if (!item.removeFromLevel && item.OverlapsRect(p1, p2))
+                                if (!ReferenceEquals(item, ignore) && !item.removeFromLevel && item.OverlapsRect(p1x, p1y, p2x, p2y))
                                 {
                                     if (dst == null || written == dst.Length)
                                     {
                                         Array.Resize(ref dst, dst == null ? 16 : dst.Length * 2);
                                         into = dst;
                                     }
-                                    dst[written++].Item = (MaterialThing)item;
+                                    dst[written++].Item = System.Runtime.CompilerServices.Unsafe.As<MaterialThing>(item);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            outCount = written;
+        }
+
+        internal void CollisionCircleAllMaterial(Vec2 center, float radius, ref MaterialThingSlot[] into, out int outCount)
+        {
+            outCount = 0;
+            if (float.IsNaN(radius))
+                return;
+            TypeCellGrid grid = GetGrid(TypeId<MaterialThing>.Id);
+            if (grid == null)
+                return;
+            int top = (int)((center.y + radius + offset) / cellsize);
+            int bottom = (int)((center.y - radius + offset) / cellsize);
+            int right = (int)((center.x + radius + offset) / cellsize);
+            int left = (int)((center.x - radius + offset) / cellsize);
+            MaterialThingSlot[] dst = into;
+            int written = 0;
+            if (left == right && top == bottom)
+            {
+                CellList cellThings = grid.Get(left, bottom);
+                if (cellThings != null)
+                {
+                    ThingSlot[] items = cellThings.Items;
+                    int count = cellThings.Count;
+                    for (int i = 0; i < count; i++)
+                    {
+                        Thing item = items[i].Item;
+                        if (!item.removeFromLevel && Collision.Circle(center, radius, item))
+                        {
+                            if (dst == null || written == dst.Length)
+                            {
+                                Array.Resize(ref dst, dst == null ? 16 : dst.Length * 2);
+                                into = dst;
+                            }
+                            dst[written++].Item = System.Runtime.CompilerServices.Unsafe.As<MaterialThing>(item);
+                        }
+                    }
+                }
+                outCount = written;
+                return;
+            }
+            if (_queryIds > Int32.MaxValue - 1)
+                _queryIds = 0;
+            int queryId = _queryIds++;
+            for (int x = left; x <= right; x++)
+            {
+                for (int y = bottom; y <= top; y++)
+                {
+                    CellList cellThings = grid.Get(x, y);
+                    if (cellThings != null)
+                    {
+                        ThingSlot[] items = cellThings.Items;
+                        int count = cellThings.Count;
+                        for (int i = 0; i < count; i++)
+                        {
+                            Thing item = items[i].Item;
+                            if (item._queryId != queryId)
+                            {
+                                item._queryId = queryId;
+                                if (!item.removeFromLevel && Collision.Circle(center, radius, item))
+                                {
+                                    if (dst == null || written == dst.Length)
+                                    {
+                                        Array.Resize(ref dst, dst == null ? 16 : dst.Length * 2);
+                                        into = dst;
+                                    }
+                                    dst[written++].Item = System.Runtime.CompilerServices.Unsafe.As<MaterialThing>(item);
                                 }
                             }
                         }
@@ -1348,16 +1475,19 @@ namespace DuckGame
             Vec2[] buckets = thing.Buckets;
             if (buckets.Length > 0)
             {
-                int[] typeIds = GetBaseTypeIdsWithThing(thing.GetType());
-                for (int ti = 0; ti < typeIds.Length; ti++)
+                if (!IsNonCollidingParticle(thing))
                 {
-                    TypeCellGrid grid = GetGrid(typeIds[ti]);
-                    if (grid == null)
-                        continue;
-                    for (int ci = 0; ci < buckets.Length; ci++)
+                    int[] typeIds = GetBaseTypeIdsWithThing(thing.GetType());
+                    for (int ti = 0; ti < typeIds.Length; ti++)
                     {
-                        CellList cell = grid.Get((int)buckets[ci].x, (int)buckets[ci].y);
-                        cell?.RemoveIdentity(thing);
+                        TypeCellGrid grid = GetGrid(typeIds[ti]);
+                        if (grid == null)
+                            continue;
+                        for (int ci = 0; ci < buckets.Length; ci++)
+                        {
+                            CellList cell = grid.Get((int)buckets[ci].x, (int)buckets[ci].y);
+                            cell?.RemoveIdentity(thing);
+                        }
                     }
                 }
                 thing.Buckets = Array.Empty<Vec2>();

@@ -2,6 +2,8 @@
 {
     public class TinyBubble : PhysicsParticle
     {
+        private static Tex2D _bubbleTex;
+        private static Tex2D _blueBubbleTex;
         private SinWaveManualUpdate _wave = new SinWaveManualUpdate(0.1f + Rando.Float(0.1f), Rando.Float(3f));
         private float _minY;
         private float _waveSize = 1f;
@@ -15,9 +17,10 @@
             vSpeed = -Rando.Float(0.5f, 1f);
             hSpeed = startHSpeed;
             depth = (Depth)0.3f;
-            SpriteMap spriteMap = new SpriteMap("tinyBubbles", 8, 8);
-            if (blue)
-                spriteMap = new SpriteMap("tinyBlueBubbles", 8, 8);
+            Tex2D tex = blue
+                ? (_blueBubbleTex ?? (_blueBubbleTex = Content.Load<Tex2D>("tinyBlueBubbles")))
+                : (_bubbleTex ?? (_bubbleTex = Content.Load<Tex2D>("tinyBubbles")));
+            SpriteMap spriteMap = new SpriteMap(tex, 8, 8);
             spriteMap.frame = Rando.Int(0, 1);
             graphic = spriteMap;
             center = new Vec2(4f, 4f);

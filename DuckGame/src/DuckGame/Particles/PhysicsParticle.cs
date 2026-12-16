@@ -146,7 +146,7 @@ namespace DuckGame
                         hSpeed = 0f;
                     _spinAngle -= 10 * Math.Sign(hSpeed);
 
-                    Thing thing = Level.CheckPointFast<Block>(x + hSpeed, y + vSpeed);
+                    Thing thing = Level.current.things.CollisionPointFastBlock(x + hSpeed, y + vSpeed);
 
                     if (thing != null && _framesAlive < 2) _waitForNoCollide = true;
                     if (thing != null && _waitForNoCollide) thing = null;

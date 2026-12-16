@@ -1413,21 +1413,46 @@ namespace DuckGame
         // Collision.Rect and Collision.Point with the bounds computed exactly as top/bottom/left/right do,
         // inlined: these run for every candidate of every collision query.
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-        internal bool OverlapsRect(Vec2 tl, Vec2 br)
+        internal bool OverlapsRect(Vec2 tl, Vec2 br) => OverlapsRect(tl.x, tl.y, br.x, br.y);
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        internal bool OverlapsRect(float tlx, float tly, float brx, float bry)
         {
             float t = position.y + _collisionOffset.y;
+            if (bry < t || tly > t + _collisionSize.y)
+                return false;
             float l, r;
             if (offDir <= 0)
             {
-                l = position.x - _collisionSize.x - _collisionOffset.x;
                 r = position.x - _collisionOffset.x;
+                l = r - _collisionSize.x;
             }
             else
             {
                 l = position.x + _collisionOffset.x;
                 r = l + _collisionSize.x;
             }
-            return br.y >= t && tl.y <= t + _collisionSize.y && tl.x <= r && br.x >= l;
+            return tlx <= r && brx >= l;
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        internal bool OverlapsHLine(float minX, float maxX, float y)
+        {
+            float t = position.y + _collisionOffset.y;
+            if (y < t || y > t + _collisionSize.y)
+                return false;
+            float l, r;
+            if (offDir <= 0)
+            {
+                r = position.x - _collisionOffset.x;
+                l = r - _collisionSize.x;
+            }
+            else
+            {
+                l = position.x + _collisionOffset.x;
+                r = l + _collisionSize.x;
+            }
+            return minX <= r && maxX >= l;
         }
 
         // For Collision.LinePoint: true when segment a-b stays more than a pixel away from the bounds on one
@@ -1456,21 +1481,26 @@ namespace DuckGame
         }
 
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-        internal bool ContainsPoint(Vec2 point)
+        internal bool ContainsPoint(Vec2 point) => ContainsPoint(point.x, point.y);
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        internal bool ContainsPoint(float px, float py)
         {
             float t = position.y + _collisionOffset.y;
+            if (py < t || py > t + _collisionSize.y)
+                return false;
             float l, r;
             if (offDir <= 0)
             {
-                l = position.x - _collisionSize.x - _collisionOffset.x;
                 r = position.x - _collisionOffset.x;
+                l = r - _collisionSize.x;
             }
             else
             {
                 l = position.x + _collisionOffset.x;
                 r = l + _collisionSize.x;
             }
-            return point.x >= l && point.x <= r && point.y >= t && point.y <= t + _collisionSize.y;
+            return px >= l && px <= r;
         }
 
         public float top

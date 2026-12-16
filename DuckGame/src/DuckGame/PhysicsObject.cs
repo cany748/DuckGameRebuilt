@@ -295,120 +295,214 @@ namespace DuckGame
             return num1 < num2 ? -1 : 0;
         }
 
-        private sealed class HitThingComparer : IComparer<QuadTreeObjectList.MaterialThingSlot>
-        {
-            private readonly int _mode;
-            public HitThingComparer(int mode) => _mode = mode;
+        private static float[] _sortKeys = new float[64];
+        private static QuadTreeObjectList.MaterialThingSlot[] _pruneBuf = new QuadTreeObjectList.MaterialThingSlot[16];
 
-            public int Compare(QuadTreeObjectList.MaterialThingSlot a, QuadTreeObjectList.MaterialThingSlot b)
+        private static void PruneNonOverlapping(HashSet<MaterialThing> set, float tlx, float tly, float brx, float bry)
+        {
+            int removeCount = 0;
+            QuadTreeObjectList.MaterialThingSlot[] buf = _pruneBuf;
+            foreach (MaterialThing thing in set)
             {
-                switch (_mode)
+                if (thing == null || !thing.OverlapsRect(tlx, tly, brx, bry))
                 {
-                    case 0: return SortCollisionXHspeedPositive(a.Item, b.Item);
-                    case 1: return SortCollisionXHspeedNegative(a.Item, b.Item);
-                    case 2: return SortCollisionYVspeedPositive(a.Item, b.Item);
-                    default: return SortCollisionYVspeedNegative(a.Item, b.Item);
+                    if (removeCount == buf.Length)
+                    {
+                        Array.Resize(ref buf, buf.Length * 2);
+                        _pruneBuf = buf;
+                    }
+                    buf[removeCount++].Item = thing;
                 }
+            }
+            if (removeCount == 0)
+                return;
+            if (removeCount == set.Count)
+            {
+                set.Clear();
+                for (int i = 0; i < removeCount; i++)
+                    buf[i].Item = null;
+                return;
+            }
+            for (int i = 0; i < removeCount; i++)
+            {
+                set.Remove(buf[i].Item);
+                buf[i].Item = null;
             }
         }
 
-        private static readonly HitThingComparer[] HitComparers =
+        // Exact non-generic port of .NET's ArraySortHelper.IntroSort on precomputed float keys so tie-breaking
+        // matches Array.Sort bit-for-bit without generic ArraySortHelper<T> or IComparer virtual dispatch.
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        private static void SwapKeyItem(float[] keys, QuadTreeObjectList.MaterialThingSlot[] items, int a, int b)
         {
-            new HitThingComparer(0),
-            new HitThingComparer(1),
-            new HitThingComparer(2),
-            new HitThingComparer(3),
-        };
+            float tk = keys[a]; keys[a] = keys[b]; keys[b] = tk;
+            MaterialThing ti = items[a].Item; items[a].Item = items[b].Item; items[b].Item = ti;
+        }
 
-        // Matches List<MaterialThing>.Sort(Comparison): insertion sort for <= 16 items (the same threshold
-        // as .NET's ArraySortHelper) with no delegate calls or reference-array write barriers, and Array.Sort
-        // above 16 so tie-breaking stays identical.
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        private static void SwapIfGreater(float[] keys, QuadTreeObjectList.MaterialThingSlot[] items, int a, int b)
+        {
+            if (keys[a] > keys[b])
+                SwapKeyItem(keys, items, a, b);
+        }
+
+        private static void DownHeap(float[] keys, QuadTreeObjectList.MaterialThingSlot[] items, int i, int n, int lo)
+        {
+            float dk = keys[lo + i - 1];
+            MaterialThing di = items[lo + i - 1].Item;
+            while (i <= n >> 1)
+            {
+                int child = 2 * i;
+                if (child < n && keys[lo + child - 1] < keys[lo + child])
+                    child++;
+                if (!(dk < keys[lo + child - 1]))
+                    break;
+                keys[lo + i - 1] = keys[lo + child - 1];
+                items[lo + i - 1].Item = items[lo + child - 1].Item;
+                i = child;
+            }
+            keys[lo + i - 1] = dk;
+            items[lo + i - 1].Item = di;
+        }
+
+        private static void HeapSort(float[] keys, QuadTreeObjectList.MaterialThingSlot[] items, int lo, int hi)
+        {
+            int n = hi - lo + 1;
+            for (int i = n >> 1; i >= 1; i--)
+                DownHeap(keys, items, i, n, lo);
+            for (int i = n; i > 1; i--)
+            {
+                SwapKeyItem(keys, items, lo, lo + i - 1);
+                DownHeap(keys, items, 1, i - 1, lo);
+            }
+        }
+
+        private static int PickPivotAndPartition(float[] keys, QuadTreeObjectList.MaterialThingSlot[] items, int lo, int hi)
+        {
+            int mid = lo + ((hi - lo) >> 1);
+            SwapIfGreater(keys, items, lo, mid);
+            SwapIfGreater(keys, items, lo, hi);
+            SwapIfGreater(keys, items, mid, hi);
+            float pivot = keys[mid];
+            SwapKeyItem(keys, items, mid, hi - 1);
+            int left = lo, right = hi - 1;
+            while (left < right)
+            {
+                while (keys[++left] < pivot) { }
+                while (pivot < keys[--right]) { }
+                if (left >= right)
+                    break;
+                SwapKeyItem(keys, items, left, right);
+            }
+            if (left != hi - 1)
+                SwapKeyItem(keys, items, left, hi - 1);
+            return left;
+        }
+
+        private static void IntroSortHitThings(float[] keys, QuadTreeObjectList.MaterialThingSlot[] items, int lo, int hi, int depthLimit)
+        {
+            while (hi > lo)
+            {
+                int partitionSize = hi - lo + 1;
+                if (partitionSize <= 16)
+                {
+                    if (partitionSize == 2)
+                        SwapIfGreater(keys, items, lo, hi);
+                    else if (partitionSize == 3)
+                    {
+                        SwapIfGreater(keys, items, lo, hi - 1);
+                        SwapIfGreater(keys, items, lo, hi);
+                        SwapIfGreater(keys, items, hi - 1, hi);
+                    }
+                    else
+                    {
+                        for (int i = lo + 1; i <= hi; i++)
+                        {
+                            float k = keys[i];
+                            MaterialThing cur = items[i].Item;
+                            int j = i - 1;
+                            while (j >= lo && keys[j] > k)
+                            {
+                                keys[j + 1] = keys[j];
+                                items[j + 1].Item = items[j].Item;
+                                j--;
+                            }
+                            keys[j + 1] = k;
+                            items[j + 1].Item = cur;
+                        }
+                    }
+                    return;
+                }
+                if (depthLimit == 0)
+                {
+                    HeapSort(keys, items, lo, hi);
+                    return;
+                }
+                depthLimit--;
+                int p = PickPivotAndPartition(keys, items, lo, hi);
+                IntroSortHitThings(keys, items, p + 1, hi, depthLimit);
+                hi = p - 1;
+            }
+        }
+
         private static void SortHitThings(QuadTreeObjectList.MaterialThingSlot[] items, int count, int mode)
         {
-            if (count > 16)
-            {
-                Array.Sort(items, 0, count, HitComparers[mode]);
-                return;
-            }
+            if (count > _sortKeys.Length)
+                _sortKeys = new float[count * 2];
+            float[] keys = _sortKeys;
             if (mode == 0)
             {
-                for (int i = 1; i < count; i++)
+                for (int i = 0; i < count; i++)
                 {
-                    MaterialThing cur = items[i].Item;
-                    float curKey = cur.x + (cur.isBlock ? -10000f : 0f);
-                    int j = i - 1;
-                    while (j >= 0)
-                    {
-                        MaterialThing prev = items[j].Item;
-                        if (prev.x + (prev.isBlock ? -10000f : 0f) > curKey)
-                        {
-                            items[j + 1].Item = prev;
-                            j--;
-                        }
-                        else break;
-                    }
-                    items[j + 1].Item = cur;
+                    MaterialThing t = items[i].Item;
+                    keys[i] = t.position.x + (t.isBlock ? -10000f : 0f);
                 }
             }
             else if (mode == 1)
             {
-                for (int i = 1; i < count; i++)
+                for (int i = 0; i < count; i++)
                 {
-                    MaterialThing cur = items[i].Item;
-                    float curKey = -cur.x + (cur.isBlock ? 10000f : 0f);
-                    int j = i - 1;
-                    while (j >= 0)
-                    {
-                        MaterialThing prev = items[j].Item;
-                        if (-prev.x + (prev.isBlock ? 10000f : 0f) > curKey)
-                        {
-                            items[j + 1].Item = prev;
-                            j--;
-                        }
-                        else break;
-                    }
-                    items[j + 1].Item = cur;
+                    MaterialThing t = items[i].Item;
+                    keys[i] = -t.position.x + (t.isBlock ? 10000f : 0f);
                 }
             }
             else if (mode == 2)
             {
+                for (int i = 0; i < count; i++)
+                {
+                    MaterialThing t = items[i].Item;
+                    keys[i] = t.position.y + (t.isBlock ? 10000f : 0f);
+                }
+            }
+            else
+            {
+                for (int i = 0; i < count; i++)
+                {
+                    MaterialThing t = items[i].Item;
+                    keys[i] = -t.position.y + (t.isBlock ? -10000f : 0f);
+                }
+            }
+            if (count <= 16)
+            {
                 for (int i = 1; i < count; i++)
                 {
+                    float k = keys[i];
                     MaterialThing cur = items[i].Item;
-                    float curKey = cur.y + (cur.isBlock ? 10000f : 0f);
                     int j = i - 1;
-                    while (j >= 0)
+                    while (j >= 0 && keys[j] > k)
                     {
-                        MaterialThing prev = items[j].Item;
-                        if (prev.y + (prev.isBlock ? 10000f : 0f) > curKey)
-                        {
-                            items[j + 1].Item = prev;
-                            j--;
-                        }
-                        else break;
+                        keys[j + 1] = keys[j];
+                        items[j + 1].Item = items[j].Item;
+                        j--;
                     }
+                    keys[j + 1] = k;
                     items[j + 1].Item = cur;
                 }
             }
             else
             {
-                for (int i = 1; i < count; i++)
-                {
-                    MaterialThing cur = items[i].Item;
-                    float curKey = -cur.y + (cur.isBlock ? -10000f : 0f);
-                    int j = i - 1;
-                    while (j >= 0)
-                    {
-                        MaterialThing prev = items[j].Item;
-                        if (-prev.y + (prev.isBlock ? -10000f : 0f) > curKey)
-                        {
-                            items[j + 1].Item = prev;
-                            j--;
-                        }
-                        else break;
-                    }
-                    items[j + 1].Item = cur;
-                }
+                int depthLimit = 2 * (System.Numerics.BitOperations.Log2((uint)count) + 1);
+                IntroSortHitThings(keys, items, 0, count - 1, depthLimit);
             }
         }
 
@@ -437,8 +531,6 @@ namespace DuckGame
             }
             else
             {
-                if (_collisionPred == null)
-                    _collisionPred = thing => thing == null || !Collision.Rect(topLeft, bottomRight, thing);
                 _collideLeft = null;
                 _collideRight = null;
                 _collideTop = null;
@@ -446,12 +538,25 @@ namespace DuckGame
                 _wallCollideLeft = null;
                 _wallCollideRight = null;
                 _curPuddle = null;
+                float selfTop = position.y + _collisionOffset.y;
+                float selfBottom = selfTop + _collisionSize.y;
+                float selfLeft, selfRight;
+                if (offDir <= 0)
+                {
+                    selfRight = position.x - _collisionOffset.x;
+                    selfLeft = selfRight - _collisionSize.x;
+                }
+                else
+                {
+                    selfLeft = position.x + _collisionOffset.x;
+                    selfRight = selfLeft + _collisionSize.x;
+                }
                 if (!skipClip)
                 {
                     if (clip.Count > 0)
-                        clip.RemoveWhere(_collisionPred);
+                        PruneNonOverlapping(clip, selfLeft, selfTop, selfRight, selfBottom);
                     if (impacting.Count > 0)
-                        impacting.RemoveWhere(_collisionPred);
+                        PruneNonOverlapping(impacting, selfLeft, selfTop, selfRight, selfBottom);
                 }
                 if (_sleeping)
                 {//(_collideBottom is PhysicsObject)
@@ -462,7 +567,7 @@ namespace DuckGame
                     _awaken = false;
                 }
                 if (!skipClip && solidImpacting.Count > 0)
-                    solidImpacting.RemoveWhere(_collisionPred);
+                    PruneNonOverlapping(solidImpacting, selfLeft, selfTop, selfRight, selfBottom);
                 float currentFriction = this.currentFriction;
                 if (sliding || crouch)
                     currentFriction *= 0.28f;
@@ -521,7 +626,7 @@ namespace DuckGame
                         p2_1.x += this.hSpeed;
                         p1_1.x += 2f;
                     }
-                    Level.current.things.CollisionRectAllMaterial(p1_1, p2_1, ref _hitThings, out _hitThingsCount);
+                    Level.current.things.CollisionRectAllMaterial(p1_1, p2_1, this, ref _hitThings, out _hitThingsCount);
                     if (Network.isActive && !isServerForObject && Math.Abs(this.hSpeed) > 0.5f)
                     {
                         _hitDucks.Clear();
@@ -547,7 +652,7 @@ namespace DuckGame
                             for (int hitIdx = 0; hitIdx < _hitThingsCount; ++hitIdx)
                             {
                                 MaterialThing hitThing = _hitThings[hitIdx].Item;
-                                if (hitThing != this && !clip.Contains(hitThing) && !hitThing.clip.Contains(this) && hitThing.solid && (planeOfExistence == 4 || hitThing.planeOfExistence == planeOfExistence) && (!flag2 || hitThing.isBlock))
+                                if (hitThing.solid && (!flag2 || hitThing.isBlock) && (planeOfExistence == 4 || hitThing.planeOfExistence == planeOfExistence) && (clip.Count == 0 || !clip.Contains(hitThing)) && (hitThing.clip.Count == 0 || !hitThing.clip.Contains(this)))
                                 {
                                     Vec2 position = this.position;
                                     bool flag3 = false;
@@ -619,7 +724,7 @@ namespace DuckGame
                     p2_2.y += this.vSpeed;
                     p1_2.y += 2f;
                 }
-                Level.current.things.CollisionRectAllMaterial(p1_2, p2_2, ref _hitThings, out _hitThingsCount);
+                Level.current.things.CollisionRectAllMaterial(p1_2, p2_2, this, ref _hitThings, out _hitThingsCount);
                 if (_hitThingsCount > 1)
                 {
                     SortHitThings(_hitThings, _hitThingsCount, this.vSpeed > 0 ? 2 : 3);
@@ -650,7 +755,7 @@ namespace DuckGame
                                 _curPuddle = hitThing as FluidPuddle;
                                 if (hitThing.top < bottom - 2f && hitThing.collisionSize.y > 2f) num5 = hitThing.top;
                             }
-                            if (hitThing != this && !clip.Contains(hitThing) && !hitThing.clip.Contains(this) && hitThing.solid && (planeOfExistence == 4 || hitThing.planeOfExistence == planeOfExistence))
+                            if (hitThing.solid && (planeOfExistence == 4 || hitThing.planeOfExistence == planeOfExistence) && (clip.Count == 0 || !clip.Contains(hitThing)) && (hitThing.clip.Count == 0 || !hitThing.clip.Contains(this)))
                             {
                                 Vec2 position = this.position;
                                 bool flag5 = false;
@@ -779,7 +884,7 @@ namespace DuckGame
         {
             if (buoyancy > 0f)
             {
-                FluidPuddle fluidPuddle = Level.CheckPoint<FluidPuddle>(position + new Vec2(0f, 4f));
+                FluidPuddle fluidPuddle = Level.current.things.CollisionPointFluidPuddle(position.x, position.y + 4f);
                 if (fluidPuddle != null)
                 {
                     if (onlyFloatInLava && fluidPuddle.data.heat < 0.5f)

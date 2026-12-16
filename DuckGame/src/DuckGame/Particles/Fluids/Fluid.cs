@@ -52,9 +52,10 @@ namespace DuckGame
             _thickMult = thickMult;
             _thickness = Maths.Clamp(data.amount * 600f, 0.2f, 8f) * _thickMult;
             startThick = _thickness;
-            _glob = new SpriteMap("bigGlob", 8, 8, false);
+            _glob = new SpriteMap(_globTex ?? (_globTex = Content.Load<Tex2D>("bigGlob")), 8, 8);
             c = new Color(data.color);
         }
+        private static Tex2D _globTex;
         public Color c;
         public override void Update()
         {

@@ -22,19 +22,26 @@
             return _curSmokeID;
         }
 
+        private static QuadTreeObjectList.MaterialThingSlot[] _fireHits = new QuadTreeObjectList.MaterialThingSlot[32];
+
         public static void Update()
         {
             if (Recorderator.Playing) return;
-            foreach (SmallFire litBy in Level.current.things[typeof(SmallFire)])
+            QuadTreeObjectList things = Level.current.things;
+            Thing[] fires = things.GetDynamicObjects(TypeId<SmallFire>.Id, typeof(SmallFire));
+            for (int fi = 0; fi < fires.Length; fi++)
             {
+                SmallFire litBy = (SmallFire)fires[fi];
                 if (litBy.y >= -2000f && litBy.fireID == _curUpdateID && litBy.alpha > 0.5f)
                 {
                     Thing thing = null;
                     if (litBy.stick != null && (litBy.stick is DartGun || litBy.stick is Chaindart))
                         thing = litBy.stick.owner;
                     litBy.doFloat = false;
-                    foreach (MaterialThing materialThing in Level.CheckCircleAll<MaterialThing>(litBy.position + new Vec2(0f, -4f), 6f))
+                    things.CollisionCircleAllMaterial(litBy.position + new Vec2(0f, -4f), 6f, ref _fireHits, out int hitCount);
+                    for (int hi = 0; hi < hitCount; hi++)
                     {
+                        MaterialThing materialThing = _fireHits[hi].Item;
                         if (materialThing != thing)
                         {
                             materialThing.DoHeatUp(0.05f, litBy.position);
@@ -68,15 +75,19 @@
                     }
                 }
             }
-            foreach (FluidPuddle puddle in Level.current.things[typeof(FluidPuddle)])
+            Thing[] puddles = things.GetDynamicObjects(TypeId<FluidPuddle>.Id, typeof(FluidPuddle));
+            for (int pi = 0; pi < puddles.Length; pi++)
             {
+                FluidPuddle puddle = (FluidPuddle)puddles[pi];
                 if (puddle.data.flammable <= 0.5)
                     puddle.onFire = false;
                 else if (puddle.onFire && puddle.fireID == _curUpdateID && puddle.alpha > 0.5)
                 {
-                    foreach (MaterialThing materialThing in Level.CheckRectAll<MaterialThing>(puddle.topLeft + new Vec2(0f, -4f), puddle.topRight + new Vec2(0f, 2f)))
+                    things.CollisionRectAllMaterial(puddle.topLeft + new Vec2(0f, -4f), puddle.topRight + new Vec2(0f, 2f), puddle, ref _fireHits, out int hitCount);
+                    for (int hi = 0; hi < hitCount; hi++)
                     {
-                        if (materialThing != puddle && materialThing.isServerForObject)
+                        MaterialThing materialThing = _fireHits[hi].Item;
+                        if (materialThing.isServerForObject)
                         {
                             if ((!(materialThing is Duck duck) || duck.slideBuildup <= 0f) && Rando.Float(1000f) < materialThing.flammable * 1000f)
                                 materialThing.Burn(puddle.position + new Vec2(0f, 4f), puddle);
@@ -86,19 +97,30 @@
                 }
                 else if (!puddle.onFire)
                 {
-                    Rectangle rectangle = puddle.rectangle;
-                    foreach (Spark sparks in Level.current.things[typeof(Spark)])
+                    Thing[] sparkList = things.GetDynamicObjects(TypeId<Spark>.Id, typeof(Spark));
+                    if (sparkList.Length > 0)
                     {
-                        if (sparks.x > rectangle.x && sparks.x < rectangle.x + rectangle.width && sparks.y > rectangle.y && sparks.y < rectangle.y + rectangle.height)
+                        Rectangle rectangle = puddle.rectangle;
+                        float rx1 = rectangle.x;
+                        float rx2 = rx1 + rectangle.width;
+                        float ry1 = rectangle.y;
+                        float ry2 = ry1 + rectangle.height;
+                        for (int si = 0; si < sparkList.Length; si++)
                         {
-                            puddle.Burn(puddle.position, sparks);
-                            break;
+                            Spark sparks = (Spark)sparkList[si];
+                            if (sparks.x > rx1 && sparks.x < rx2 && sparks.y > ry1 && sparks.y < ry2)
+                            {
+                                puddle.Burn(puddle.position, sparks);
+                                break;
+                            }
                         }
                     }
                 }
             }
-            foreach (ExtinguisherSmoke extinguisherSmoke in Level.current.things[typeof(ExtinguisherSmoke)])
+            Thing[] smokes = things.GetDynamicObjects(TypeId<ExtinguisherSmoke>.Id, typeof(ExtinguisherSmoke));
+            for (int ei = 0; ei < smokes.Length; ei++)
             {
+                ExtinguisherSmoke extinguisherSmoke = (ExtinguisherSmoke)smokes[ei];
                 if (extinguisherSmoke.smokeID == _curUpdateID)
                 {
                     foreach (SmallFire smallFire in Level.CheckCircleAll<SmallFire>(extinguisherSmoke.position + new Vec2(0f, -8f), 12f))
@@ -106,8 +128,10 @@
                         if (extinguisherSmoke.scale.x > 1f)
                             smallFire.SuckLife(10f);
                     }
-                    foreach (MaterialThing materialThing in Level.CheckCircleAll<MaterialThing>(extinguisherSmoke.position + new Vec2(0f, -8f), 4f))
+                    things.CollisionCircleAllMaterial(extinguisherSmoke.position + new Vec2(0f, -8f), 4f, ref _fireHits, out int hitCount);
+                    for (int hi = 0; hi < hitCount; hi++)
                     {
+                        MaterialThing materialThing = _fireHits[hi].Item;
                         if (extinguisherSmoke.scale.x > 1f)
                             materialThing.spreadExtinguisherSmoke = 1f;
                         if (materialThing.physicsMaterial == PhysicsMaterial.Metal)
