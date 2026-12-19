@@ -204,9 +204,13 @@ namespace DuckGame
         public static bool isActive
         {
             [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-            get => (_activeNetwork != null && _activeNetwork._networkActive) || (DGRSettings.EditorOnlinePhysics && isFakeActive);
+            get => (_activeNetwork != null && _activeNetwork._networkActive) || isFakeActive;
         }
-        public static bool isFakeActive => DGRSettings.EditorOnlinePhysics && (Level.current is DuckGameTestArea || (Level.current is GameLevel gv && gv._editorTestMode));
+        public static bool isFakeActive
+        {
+            [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+            get => DGRSettings.EditorOnlinePhysics && (Level.current is DuckGameTestArea || (Level.current is GameLevel gv && gv._editorTestMode));
+        }
 
         public static bool connected => connections.Count > 0;
 

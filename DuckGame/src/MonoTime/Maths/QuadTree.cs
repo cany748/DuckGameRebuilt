@@ -46,8 +46,6 @@ namespace DuckGame
         internal bool StrictlyContainsLeafPoint(Vec2 pos) =>
             !_split && pos.x > _position.x && pos.x <= _position.x + _width && pos.y > _position.y && pos.y <= _position.y + _width;
 
-        internal Thing[] LeafItems(Type key) => _objects.Items(key);
-
         internal Thing[] LeafItems(int typeId, Type key) => _objects.Items(typeId, key);
 
         public QuadTree(int depth, Vec2 position, float width, int max = 4, QuadTree parent = null)

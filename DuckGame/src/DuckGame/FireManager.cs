@@ -1,4 +1,6 @@
-﻿namespace DuckGame
+﻿using System;
+
+namespace DuckGame
 {
     public class FireManager
     {
@@ -73,9 +75,12 @@
                             }
                         }
                     }
+                    if (hitCount > 0)
+                        Array.Clear(_fireHits, 0, hitCount);
                 }
             }
             Thing[] puddles = things.GetDynamicObjects(TypeId<FluidPuddle>.Id, typeof(FluidPuddle));
+            Thing[] sparkList = null;
             for (int pi = 0; pi < puddles.Length; pi++)
             {
                 FluidPuddle puddle = (FluidPuddle)puddles[pi];
@@ -94,10 +99,13 @@
                             materialThing.DoHeatUp(0.05f, puddle.position);
                         }
                     }
+                    if (hitCount > 0)
+                        Array.Clear(_fireHits, 0, hitCount);
                 }
                 else if (!puddle.onFire)
                 {
-                    Thing[] sparkList = things.GetDynamicObjects(TypeId<Spark>.Id, typeof(Spark));
+                    if (sparkList == null)
+                        sparkList = things.GetDynamicObjects(TypeId<Spark>.Id, typeof(Spark));
                     if (sparkList.Length > 0)
                     {
                         Rectangle rectangle = puddle.rectangle;
@@ -139,6 +147,8 @@
                         if (materialThing.onFire && Rando.Float(1000f) > materialThing.flammable * 650f)
                             materialThing.Extinquish();
                     }
+                    if (hitCount > 0)
+                        Array.Clear(_fireHits, 0, hitCount);
                 }
             }
             ++_curUpdateID;

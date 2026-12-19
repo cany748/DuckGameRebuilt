@@ -1426,7 +1426,7 @@ namespace DuckGame
         internal bool OverlapsRect(float tlx, float tly, float brx, float bry)
         {
             float t = position.y + _collisionOffset.y;
-            if (bry < t || tly > t + _collisionSize.y)
+            if (!(bry >= t && tly <= t + _collisionSize.y))
                 return false;
             float l, r;
             if (offDir <= 0)
@@ -1446,7 +1446,7 @@ namespace DuckGame
         internal bool OverlapsHLine(float minX, float maxX, float y)
         {
             float t = position.y + _collisionOffset.y;
-            if (y < t || y > t + _collisionSize.y)
+            if (!(y >= t && y <= t + _collisionSize.y))
                 return false;
             float l, r;
             if (offDir <= 0)
@@ -1494,7 +1494,7 @@ namespace DuckGame
         internal bool ContainsPoint(float px, float py)
         {
             float t = position.y + _collisionOffset.y;
-            if (py < t || py > t + _collisionSize.y)
+            if (!(py >= t && py <= t + _collisionSize.y))
                 return false;
             float l, r;
             if (offDir <= 0)

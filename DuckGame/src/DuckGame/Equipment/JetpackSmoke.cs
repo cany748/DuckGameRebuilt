@@ -24,12 +24,13 @@ namespace DuckGame
         private const int PoolReserve = 8;
         private static readonly Queue<JetpackSmoke> Pool = new Queue<JetpackSmoke>();
         private bool _pooled;
+        private long _removedFrame;
 
         public SpriteMap sprite => _sprite;
 
         public static JetpackSmoke New(float xpos, float ypos)
         {
-            if (NetworkDebugger.enabled || Pool.Count <= PoolReserve)
+            if (NetworkDebugger.enabled || Pool.Count <= PoolReserve || Pool.Peek()._removedFrame == Graphics.frame)
                 return new JetpackSmoke(xpos, ypos);
             JetpackSmoke smoke = Pool.Dequeue();
             smoke._pooled = false;
@@ -43,8 +44,10 @@ namespace DuckGame
         public override void Removed()
         {
             base.Removed();
-            if (_pooled || NetworkDebugger.enabled || Pool.Count >= PoolCapacity)
+            if (_pooled || GetType() != typeof(JetpackSmoke) || NetworkDebugger.enabled || Pool.Count >= PoolCapacity)
                 return;
+            _level = null;
+            _removedFrame = Graphics.frame;
             _pooled = true;
             Pool.Enqueue(this);
         }
@@ -85,6 +88,11 @@ namespace DuckGame
             _sprite.color = new Color(lightness, lightness, lightness);
             depth = -0.4f;
             alpha = 1f;
+            active = true;
+            visible = true;
+            material = null;
+            flipHorizontal = false;
+            lifeTake = 0.05f;
             layer = Layer.Game;
         }
 

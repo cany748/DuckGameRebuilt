@@ -49,9 +49,36 @@ namespace DuckGame
         public bool reboundOnce;
         private int _totalSteps;
         public List<MaterialThing> _currentlyImpacting = new List<MaterialThing>();
-        private static QuadTreeObjectList.MaterialThingSlot[] bulletImpactBuf = new QuadTreeObjectList.MaterialThingSlot[16];
-        private static QuadTreeObjectList.MaterialThingSlot[] bulletCandidates = new QuadTreeObjectList.MaterialThingSlot[32];
-        private static QuadTreeObjectList.MaterialThingSlot[] bulletStaticCandidates = new QuadTreeObjectList.MaterialThingSlot[32];
+        private sealed class RaycastScratch
+        {
+            public QuadTreeObjectList.MaterialThingSlot[] ImpactBuf = new QuadTreeObjectList.MaterialThingSlot[16];
+            public QuadTreeObjectList.MaterialThingSlot[] Candidates = new QuadTreeObjectList.MaterialThingSlot[32];
+            public QuadTreeObjectList.MaterialThingSlot[] StaticCandidates = new QuadTreeObjectList.MaterialThingSlot[32];
+        }
+        private static RaycastScratch[] _scratchPool = new RaycastScratch[4];
+        private static int _scratchDepth;
+
+        private static RaycastScratch RentScratch()
+        {
+            int depth = _scratchDepth++;
+            if (depth >= _scratchPool.Length)
+                Array.Resize(ref _scratchPool, _scratchPool.Length * 2);
+            RaycastScratch s = _scratchPool[depth];
+            if (s == null)
+                _scratchPool[depth] = s = new RaycastScratch();
+            return s;
+        }
+
+        private static void ReturnScratch(RaycastScratch s, int maxImpact, int maxCand, int maxStatic)
+        {
+            if (maxImpact > 0)
+                Array.Clear(s.ImpactBuf, 0, maxImpact);
+            if (maxCand > 0)
+                Array.Clear(s.Candidates, 0, maxCand);
+            if (maxStatic > 0)
+                Array.Clear(s.StaticCandidates, 0, maxStatic);
+            _scratchDepth--;
+        }
         private int hitsLogged;
         public Vec2 currentTravel;
         public bool renderedGhost;
@@ -260,7 +287,11 @@ namespace DuckGame
             // Nothing moves between steps until a step triggers a real hit/exit/impact callback, so keep
             // testing only the dynamic/static things around the remaining stepped segment and refresh only
             // after an actual callback (not when passing through ignored owner/holdObject).
-            Vec2 segmentEnd = p1 + travelDirNormalized * Math.Max(num1, 1);
+            RaycastScratch scratch = RentScratch();
+            int maxImpactCount = 0;
+            int maxCandidateCount = 0;
+            int maxStaticCandidateCount = 0;
+            Vec2 segmentEnd = default;
             Vec2 segMin = default;
             Vec2 segMax = default;
             bool candidatesDirty = true;
@@ -268,13 +299,17 @@ namespace DuckGame
             QuadTree cachedLeaf = null;
             int candidateCount = 0;
             int staticCandidateCount = 0;
+            try
+            {
             do
             {
                 --num1;
                 --_totalSteps;
                 if (candidatesDirty)
                 {
-                    Level.current.CollisionBulletCandidates(currentTravel, segmentEnd, ref bulletCandidates, out candidateCount);
+                    segmentEnd = currentTravel + travelDirNormalized * Math.Max(num1 + 1, 1);
+                    Level.current.CollisionBulletCandidates(currentTravel, segmentEnd, ref scratch.Candidates, out candidateCount);
+                    if (candidateCount > maxCandidateCount) maxCandidateCount = candidateCount;
                     segMin = new Vec2((currentTravel.x < segmentEnd.x ? currentTravel.x : segmentEnd.x) - 1f, (currentTravel.y < segmentEnd.y ? currentTravel.y : segmentEnd.y) - 1f);
                     segMax = new Vec2((currentTravel.x > segmentEnd.x ? currentTravel.x : segmentEnd.x) + 1f, (currentTravel.y > segmentEnd.y ? currentTravel.y : segmentEnd.y) + 1f);
                     hasStaticMaterial = Level.current.things.HasStaticObjects(TypeId<MaterialThing>.Id);
@@ -282,7 +317,10 @@ namespace DuckGame
                     staticCandidateCount = 0;
                     candidatesDirty = false;
                 }
-                Level.current.CollisionBullet(currentTravel, ref bulletImpactBuf, out int impactCount, bulletCandidates, candidateCount, hasStaticMaterial, segMin, segMax, ref cachedLeaf, ref bulletStaticCandidates, ref staticCandidateCount);
+                Level.current.CollisionBullet(currentTravel, ref scratch.ImpactBuf, out int impactCount, scratch.Candidates, candidateCount, hasStaticMaterial, segMin, segMax, ref cachedLeaf, ref scratch.StaticCandidates, ref staticCandidateCount);
+                if (impactCount > maxImpactCount) maxImpactCount = impactCount;
+                if (staticCandidateCount > maxStaticCandidateCount) maxStaticCandidateCount = staticCandidateCount;
+                QuadTreeObjectList.MaterialThingSlot[] bulletImpactBuf = scratch.ImpactBuf;
                 if (!_tracer)
                 {
                     for (int index = 0; index < _currentlyImpacting.Count; ++index)
@@ -525,6 +563,11 @@ namespace DuckGame
             }
             while (!(num1 <= 0 | willBeStopped));
             return willBeStopped;
+            }
+            finally
+            {
+                ReturnScratch(scratch, maxImpactCount, maxCandidateCount, maxStaticCandidateCount);
+            }
         }
 
         protected virtual void OnHit(bool destroyed) => ammo.OnHit(destroyed, this);

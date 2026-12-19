@@ -249,25 +249,27 @@ namespace DuckGame
                         vineSection = index3 >= vineSectionList.Count ? null : vineSectionList[index3];
                         num5 = 0;
                     }
+                    PhysicsRopeSection node = _nodes[index4];
                     if (vineSection != null && index4 < vineSection.lowestSection)
                     {
                         Vec2 vec2 = vineSection.pos2 - vineSection.pos1;
                         vec2.Normalize();
-                        _nodes[index4].position = vineSection.pos1 + vec2 * num5 * 8f;
-                        _nodes[index4].calcPos = _nodes[index4].position;
+                        node.position = vineSection.pos1 + vec2 * num5 * 8f;
+                        node.calcPos = node.position;
                     }
                 }
                 ++num5;
-                _nodes[index4].frictionMult = 0f;
-                _nodes[index4].gravMultiplier = 0f;
-                _nodes[index4].hSpeed = _nodes[index4].calcPos.x - _nodes[index4].position.x;
-                _nodes[index4].vSpeed = _nodes[index4].calcPos.y - _nodes[index4].position.y;
+                PhysicsRopeSection curNode = _nodes[index4];
+                curNode.frictionMult = 0f;
+                curNode.gravMultiplier = 0f;
+                curNode.hSpeed = curNode.calcPos.x - curNode.position.x;
+                curNode.vSpeed = curNode.calcPos.y - curNode.position.y;
                 float num6 = 5f;
-                if (_nodes[index4].hSpeed > 0 && _nodes[index4].hSpeed > num6)
-                    _nodes[index4].hSpeed = num6;
-                if (_nodes[index4].hSpeed < 0 && _nodes[index4].hSpeed < -num6)
-                    _nodes[index4].hSpeed = -num6;
-                Vec2 nodePos = _nodes[index4].position;
+                if (curNode.hSpeed > 0 && curNode.hSpeed > num6)
+                    curNode.hSpeed = num6;
+                if (curNode.hSpeed < 0 && curNode.hSpeed < -num6)
+                    curNode.hSpeed = -num6;
+                Vec2 nodePos = curNode.position;
                 QuadTreeObjectList.CellList cell = Level.current.things.CollisionPointCell(nodePos, TypeId<PhysicsObject>.Id);
                 if (cell != null)
                 {
@@ -279,9 +281,9 @@ namespace DuckGame
                         if (cellThing.removeFromLevel || !cellThing.ContainsPoint(nodePos))
                             continue;
                         PhysicsObject physicsObject = (PhysicsObject)cellThing;
-                        if (physicsObject.hSpeed > 0 && _nodes[index4].hSpeed < physicsObject.hSpeed)
+                        if (physicsObject.hSpeed > 0 && curNode.hSpeed < physicsObject.hSpeed)
                         {
-                            _nodes[index4].hSpeed += physicsObject.hSpeed;
+                            curNode.hSpeed += physicsObject.hSpeed;
                             if (Math.Abs(physicsObject.hSpeed) > 2)
                             {
                                 if (Math.Abs(physicsObject.hSpeed) > 4)
@@ -289,9 +291,9 @@ namespace DuckGame
                                 flag1 = true;
                             }
                         }
-                        if (physicsObject.hSpeed < 0 && _nodes[index4].hSpeed > physicsObject.hSpeed)
+                        if (physicsObject.hSpeed < 0 && curNode.hSpeed > physicsObject.hSpeed)
                         {
-                            _nodes[index4].hSpeed += physicsObject.hSpeed;
+                            curNode.hSpeed += physicsObject.hSpeed;
                             if (Math.Abs(physicsObject.hSpeed) > 2)
                             {
                                 if (Math.Abs(physicsObject.hSpeed) > 4)
@@ -301,7 +303,7 @@ namespace DuckGame
                         }
                     }
                 }
-                _nodes[index4].UpdatePhysics();
+                curNode.UpdatePhysics();
             }
             if (soundWait > 0)
                 soundWait -= 0.01f;

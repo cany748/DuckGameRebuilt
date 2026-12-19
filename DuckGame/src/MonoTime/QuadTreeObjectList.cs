@@ -105,11 +105,13 @@ namespace DuckGame
 
         internal void Reserve(int expectedThings)
         {
+#if NETCOREAPP
             if (expectedThings > 64)
             {
                 _bigList.EnsureCapacity(expectedThings);
                 _addThings.EnsureCapacity(expectedThings);
             }
+#endif
         }
 
         public List<Thing> ToList()
@@ -373,122 +375,10 @@ namespace DuckGame
             public CellList List;
         }
 
-        // Inverted per-type spatial grid: one flat 32x16 cell window (3200x1600 world px, 4 KB) centered on
-        // the first registered thing of that type, plus an open-addressed long-keyed overflow table for far
-        // cells. Eliminates Dictionary<Vec2, ...> and Dictionary<int, List<Thing>> lookups from every query.
+        // Inverted per-type spatial grid: one flat (1<<shift)x(height) cell window centered on the first
+        // registered thing, plus an open-addressed long-keyed overflow table for far cells. Eliminates
+        // Dictionary<Vec2, ...> and Dictionary<int, List<Thing>> lookups from every query.
         internal sealed class TypeCellGrid
-        {
-            public const int Width = 32;
-            public const int Height = 16;
-            public const int Shift = 5;
-            public int OriginX;
-            public int OriginY;
-            public bool HasOrigin;
-            public readonly CellListSlot[] Dense = new CellListSlot[Width * Height];
-
-            private long[] _ovKeys;
-            private CellListSlot[] _ovVals;
-            private int _ovCount;
-
-            [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-            public CellList Get(int x, int y)
-            {
-                int lx = x - OriginX;
-                int ly = y - OriginY;
-                if ((uint)lx < Width && (uint)ly < Height)
-                    return Dense[(ly << Shift) | lx].List;
-                return _ovKeys != null ? FindOverflow(x, y) : null;
-            }
-
-            public CellList GetOrCreate(int x, int y)
-            {
-                if (!HasOrigin)
-                {
-                    OriginX = x - (Width >> 1);
-                    OriginY = y - (Height >> 1);
-                    HasOrigin = true;
-                }
-                int lx = x - OriginX;
-                int ly = y - OriginY;
-                if ((uint)lx < Width && (uint)ly < Height)
-                {
-                    int idx = (ly << Shift) | lx;
-                    CellList c = Dense[idx].List;
-                    if (c == null)
-                        Dense[idx].List = c = new CellList();
-                    return c;
-                }
-                return GetOrCreateOverflow(x, y);
-            }
-
-            private CellList FindOverflow(int x, int y)
-            {
-                long key = ((long)x << 32) | (uint)y;
-                int mask = _ovKeys.Length - 1;
-                int slot = unchecked(x * 73856093 ^ y * 19349663) & mask;
-                while (true)
-                {
-                    CellList c = _ovVals[slot].List;
-                    if (c == null)
-                        return null;
-                    if (_ovKeys[slot] == key)
-                        return c;
-                    slot = (slot + 1) & mask;
-                }
-            }
-
-            private CellList GetOrCreateOverflow(int x, int y)
-            {
-                if (_ovKeys == null)
-                {
-                    _ovKeys = new long[32];
-                    _ovVals = new CellListSlot[32];
-                }
-                else if ((_ovCount + 1) * 2 > _ovKeys.Length)
-                {
-                    long[] oldKeys = _ovKeys;
-                    CellListSlot[] oldVals = _ovVals;
-                    int newLen = oldKeys.Length * 2;
-                    int newMask = newLen - 1;
-                    _ovKeys = new long[newLen];
-                    _ovVals = new CellListSlot[newLen];
-                    for (int i = 0; i < oldKeys.Length; i++)
-                    {
-                        CellList c = oldVals[i].List;
-                        if (c == null)
-                            continue;
-                        long k = oldKeys[i];
-                        int ox = (int)(k >> 32);
-                        int oy = (int)k;
-                        int s = unchecked(ox * 73856093 ^ oy * 19349663) & newMask;
-                        while (_ovVals[s].List != null)
-                            s = (s + 1) & newMask;
-                        _ovKeys[s] = k;
-                        _ovVals[s].List = c;
-                    }
-                }
-                long key = ((long)x << 32) | (uint)y;
-                int mask = _ovKeys.Length - 1;
-                int slot = unchecked(x * 73856093 ^ y * 19349663) & mask;
-                while (true)
-                {
-                    CellList c = _ovVals[slot].List;
-                    if (c == null)
-                    {
-                        c = new CellList();
-                        _ovKeys[slot] = key;
-                        _ovVals[slot].List = c;
-                        _ovCount++;
-                        return c;
-                    }
-                    if (_ovKeys[slot] == key)
-                        return c;
-                    slot = (slot + 1) & mask;
-                }
-            }
-        }
-
-        internal sealed class FineCellGrid
         {
             private readonly int _width;
             private readonly int _height;
@@ -497,11 +387,12 @@ namespace DuckGame
             private int _originY;
             private bool _hasOrigin;
             private readonly CellListSlot[] _dense;
+
             private long[] _ovKeys;
             private CellListSlot[] _ovVals;
             private int _ovCount;
 
-            public FineCellGrid(int shift, int height)
+            public TypeCellGrid(int shift = 5, int height = 16)
             {
                 _shift = shift;
                 _width = 1 << shift;
@@ -610,7 +501,7 @@ namespace DuckGame
         private TypeCellGrid[] _gridsByType = new TypeCellGrid[128];
         private TypeCellGrid _fluidPuddleGrid;
         private TypeCellGrid _materialGrid;
-        private FineCellGrid _blockFineGrid;
+        private TypeCellGrid _blockFineGrid;
         private static int[] _smallFireTypeIds;
 
         private static int[] GetSmallFireTypeIds()
@@ -648,11 +539,12 @@ namespace DuckGame
             return grid;
         }
 
-        private void UpdateFineGrids(Thing thing, float tlx, float tly, float brx, float bry, float leniancy)
+        private void UpdateFineGrids(Thing thing, float tlx, float tly, float brx, float bry)
         {
             if (thing is Block)
             {
-                if (!float.IsNaN(tlx) && !float.IsNaN(tly) && !float.IsNaN(brx) && !float.IsNaN(bry))
+                if (!float.IsNaN(tlx) && !float.IsNaN(tly) && !float.IsNaN(brx) && !float.IsNaN(bry) &&
+                    !float.IsInfinity(tlx) && !float.IsInfinity(tly) && !float.IsInfinity(brx) && !float.IsInfinity(bry))
                 {
                     float pad = thing is IDontMove ? 0f : 8f;
                     int bl = (int)(tlx - pad + offset) >> 4;
@@ -661,7 +553,7 @@ namespace DuckGame
                     int bb = (int)(bry + pad + offset) >> 4;
                     if (bl != thing._blockFineL || bt != thing._blockFineT || br != thing._blockFineR || bb != thing._blockFineB)
                     {
-                        FineCellGrid bg = _blockFineGrid ?? (_blockFineGrid = new FineCellGrid(7, 64));
+                        TypeCellGrid bg = _blockFineGrid ?? (_blockFineGrid = new TypeCellGrid(7, 64));
                         if (thing._blockFineL != int.MinValue)
                         {
                             for (int x = thing._blockFineL; x <= thing._blockFineR; x++)
@@ -684,7 +576,7 @@ namespace DuckGame
         {
             if (thing._blockFineL != int.MinValue)
             {
-                FineCellGrid bg = _blockFineGrid;
+                TypeCellGrid bg = _blockFineGrid;
                 if (bg != null)
                 {
                     for (int x = thing._blockFineL; x <= thing._blockFineR; x++)
@@ -713,7 +605,7 @@ namespace DuckGame
 
         internal Thing CollisionPointFastBlock(float px, float py)
         {
-            FineCellGrid grid = _blockFineGrid;
+            TypeCellGrid grid = _blockFineGrid;
             if (grid == null)
                 return null;
             CellList cell = grid.Get((int)(px + offset) >> 4, (int)(py + offset) >> 4);
@@ -1176,7 +1068,7 @@ namespace DuckGame
 
             Vec2 rawTL = thing.topLeft;
             Vec2 rawBR = thing.bottomRight;
-            UpdateFineGrids(thing, rawTL.x, rawTL.y, rawBR.x, rawBR.y, leniancy);
+            UpdateFineGrids(thing, rawTL.x, rawTL.y, rawBR.x, rawBR.y);
 
             Vec2 topLeft = rawTL - new Vec2(leniancy), bottomRight = rawBR + new Vec2(leniancy);
             // Nearly every call finds the thing in the cells it already occupies. The cell list of a box is
@@ -1194,20 +1086,8 @@ namespace DuckGame
                 return;
             }
             Vec2[] buckets = GetIdForObjThing(topLeft, bottomRight);
-            if (current.Length == buckets.Length)
-            {
-                bool same = true;
-                for (int i = 0; i < current.Length; i++)
-                {
-                    if (current[i].x != buckets[i].x || current[i].y != buckets[i].y)
-                    {
-                        same = false;
-                        break;
-                    }
-                }
-                if (same)
-                    return;
-            }
+            if (current.Length == 0 && buckets.Length == 0)
+                return;
             if (!IsNonCollidingParticle(thing))
             {
                 int[] typeIds = thing is SmallFire ? GetSmallFireTypeIds() : GetBaseTypeIdsWithThing(thing.GetType());
@@ -1290,8 +1170,8 @@ namespace DuckGame
             thing.oldposition = thing.position;
             if (IsNonCollidingParticle(thing))
                 return;
-            float leniancy = thing.overrideLeniancy != -1 ? thing.overrideLeniancy : Leniancy;
-            UpdateFineGrids(thing, rawTL.x, rawTL.y, rawBR.x, rawBR.y, leniancy);
+            thing._blockFineL = int.MinValue;
+            UpdateFineGrids(thing, rawTL.x, rawTL.y, rawBR.x, rawBR.y);
             int[] typeIds = thing is SmallFire ? GetSmallFireTypeIds() : GetBaseTypeIdsWithThing(thing.GetType());
             for (int ti = 0; ti < typeIds.Length; ti++)
             {
@@ -1307,10 +1187,6 @@ namespace DuckGame
         {
             return GetThings(thing.position, thing.right - thing.left, thing.bottom - thing.top, t);
         }
-        // CollisionRectAll for a caller that consumes everything at once: the same things in the same
-        // order, written into a list instead of coming through an iterator and a temporary cell array.
-        // Only the things still in the level that overlap p1..p2 are kept (Level.CollisionRectAllDan's
-        // test, done during the walk).
         // The first thing CollisionRectAll(p1, p2, t) would yield that is still in the level, is not ignore
         // and overlaps p1..p2 (Level.CollisionRect), without the iterator and the cell array.
         public Thing CollisionRectFirst(Vec2 p1, Vec2 p2, Type t, Thing ignore) =>
@@ -1641,13 +1517,11 @@ namespace DuckGame
         {
             return GetThings(position, radius * 2, radius * 2, t);
         }
-        private static readonly List<Thing> EmptyThingList = new List<Thing>(0);
-
         public ICollection<Thing> CollisionPointAll(Vec2 point, Type t)
         {
             CellList cell = CollisionPointCell(point, TypeIndex.Get(t));
             if (cell == null || cell.Count == 0)
-                return EmptyThingList;
+                return Array.Empty<Thing>();
             List<Thing> result = new List<Thing>(cell.Count);
             for (int i = 0; i < cell.Count; i++)
                 result.Add(cell.Items[i].Item);
@@ -1657,7 +1531,7 @@ namespace DuckGame
         {
             CellList cell = CollisionPointCell(point, TypeIndex.Get(t));
             if (cell == null || cell.Count == 0)
-                return EmptyThingList;
+                return new List<Thing>(0);
             List<Thing> result = new List<Thing>(cell.Count);
             for (int i = 0; i < cell.Count; i++)
                 result.Add(cell.Items[i].Item);

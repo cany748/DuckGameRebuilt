@@ -64,13 +64,8 @@ namespace DuckGame
         public byte framesSinceGrounded = 99;
         public bool _sleeping;
         public bool doFloat;
-        private static Comparison<MaterialThing> XHspeedPositive = new Comparison<MaterialThing>(SortCollisionXHspeedPositive);
-        private static Comparison<MaterialThing> XHspeedNegative = new Comparison<MaterialThing>(SortCollisionXHspeedNegative);
-        private static Comparison<MaterialThing> YVspeedPositive = new Comparison<MaterialThing>(SortCollisionYVspeedPositive);
-        private static Comparison<MaterialThing> YVspeedNegative = new Comparison<MaterialThing>(SortCollisionYVspeedNegative);
         public bool platformSkip;
         public float specialFrictionMod = 1f;
-        private Predicate<MaterialThing> _collisionPred;
         //private bool firstCheck;
         private bool _awaken = true;
         public bool modifiedGravForFloat;
@@ -509,7 +504,10 @@ namespace DuckGame
             }
             else
             {
-                int depthLimit = 2 * (System.Numerics.BitOperations.Log2((uint)count) + 1);
+                int log2 = 0;
+                for (int v = count; v > 1; v >>= 1)
+                    log2++;
+                int depthLimit = 2 * (log2 + 1);
                 IntroSortHitThings(keys, items, 0, count - 1, depthLimit);
             }
         }
@@ -707,6 +705,8 @@ namespace DuckGame
                         }
                         else break;
                     }
+                    if (_hitThingsCount > 0)
+                        Array.Clear(_hitThings, 0, _hitThingsCount);
                 }
                 //if (flag1) x = num2;
                 if (_vSpeed > vMax) _vSpeed = vMax;
@@ -807,6 +807,8 @@ namespace DuckGame
                     }
                     else break;
                 }
+                if (_hitThingsCount > 0)
+                    Array.Clear(_hitThings, 0, _hitThingsCount);
                 if (grounded || initemspawner)
                 {
                     //(!(_collideBottom is PhysicsObject) || (!(_collideBottom as PhysicsObject).modifiedGravForFloat && _collideBottom.grounded && (!((this._lastrealcollideBottom as PhysicsObject)._lastrealcollideBottom is PhysicsObject) || (!((this._lastrealcollideBottom as PhysicsObject)._lastrealcollideBottom as PhysicsObject).modifiedGravForFloat && ((this._lastrealcollideBottom as PhysicsObject)._lastrealcollideBottom as PhysicsObject).groun
