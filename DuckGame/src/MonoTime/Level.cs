@@ -876,7 +876,7 @@ namespace DuckGame
 
         private static RenderTarget2D GetFullscreenTarget(ref RenderTarget2D target, int width, int height)
         {
-            if (target != null && !target.IsDisposed && target.width == width && target.height == height && target.Texbase != null && ReferenceEquals(target.Texbase.GraphicsDevice, Graphics.device))
+            if (target != null && !target.IsDisposed && target.width == width && target.height == height && target.Texbase != null && !target.Texbase.IsDisposed && ReferenceEquals(target.Texbase.GraphicsDevice, Graphics.device))
                 return target;
             target?.Dispose();
             target = new RenderTarget2D(width, height);

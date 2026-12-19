@@ -444,14 +444,6 @@ namespace DuckGame
                     Array.Resize(ref Items, Count * 2);
                 Items[Count++].Item = item;
             }
-
-            [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-            public void Clear()
-            {
-                // Items live permanently in _itemArena (or StaticLayerCache when retained), so zeroing
-                // Items[0..Count] does not free anything and only burns CPU on every batch.
-                Count = 0;
-            }
         }
 
         // Bump-allocated arena for per-batch items: avoids Push/Pop churn on thousands of sprites per frame
@@ -526,10 +518,11 @@ namespace DuckGame
                 {
                     item.Material.batchItem = null;
                     item.Material = null;
-                    item.NormalTexture = null;
-                    item.MetaData = null;
                 }
                 item.Texture = null;
+                item.NormalTexture = null;
+                item.MetaData = null;
+                item.usingspriteatlas = false;
             }
             _itemArenaUsed = 0;
             int keyCount = keys.Count;
@@ -568,7 +561,9 @@ namespace DuckGame
                 DepthList depthcolleciton = keys.ListAt(k);
                 for (int i = 0; i < depthcolleciton.Count; i++)
                 {
-                    yield return depthcolleciton.Items[i].Item;
+                    MTSpriteBatchItem item = depthcolleciton.Items[i].Item;
+                    item.retained = true;
+                    yield return item;
                 }
             }
         }
@@ -666,6 +661,11 @@ namespace DuckGame
         /// <param name="numBatchItems"></param>
         private void EnsureArrayCapacity(int numBatchItems)
         {
+#if SWITCH
+            int neededVerts = 4 * numBatchItems;
+            if (_vertexArray == null || _vertexArray.Length < neededVerts)
+                _vertexArray = new VertexPositionColorTexture[neededVerts];
+#else
             int num1 = 6 * numBatchItems;
             if (_index != null && num1 <= _index.Length)
                 return;
@@ -687,6 +687,7 @@ namespace DuckGame
             }
             _index = numArray;
             _vertexArray = new VertexPositionColorTexture[4 * numBatchItems];
+#endif
         }
 
         private void EnsureSimpleArrayCapacity(int numBatchItems)
@@ -870,6 +871,8 @@ namespace DuckGame
             int numBatchItems;
             DepthList mTSpriteBatchItems = keys.ListAt(keyindex);
             bool transitionEffect = _batch.transitionEffect;
+            Material flushedMaterial = null;
+            Effect flushedEffect = null;
             for (int count = batchlistCount; count > 0; count -= numBatchItems)
             {
                 int totalVerts = 0;
@@ -936,7 +939,7 @@ namespace DuckGame
                         FirstItem = subFirstItem
                     };
                 }
-                FlushSubBatches(totalVerts, subCount);
+                FlushSubBatches(totalVerts, subCount, ref flushedMaterial, ref flushedEffect);
             }
 
             RecycleBatchItems();
@@ -955,13 +958,13 @@ namespace DuckGame
             int index1 = 0;
             int numBatchItems;
             DepthList mTSpriteBatchItems = keys.ListAt(keyindex);
+            Material material = null;
             for (int count = batchlistCount; count > 0; count -= numBatchItems)
             {
                 int start = 0;
                 int end = 0;
                 Tex2D Realtex2D = null;
                 Texture2D texture2D = null;
-                Material material = null;
                 numBatchItems = count;
                 if (numBatchItems > 5461)
                     numBatchItems = 5461;
@@ -1190,8 +1193,13 @@ namespace DuckGame
 
         private void EnsureSpriteRing()
         {
-            if (_quadIndices == null || _quadIndices.IsDisposed || _quadIndices.GraphicsDevice != _device)
+            if (_quadIndices == null || _quadIndices.IsDisposed || _quadIndices.GraphicsDevice != _device ||
+                _ringVertices == null || _ringVertices.IsDisposed || _ringVertices.GraphicsDevice != _device)
             {
+                if (_quadIndices != null && !_quadIndices.IsDisposed)
+                    _quadIndices.Dispose();
+                if (_ringVertices != null && !_ringVertices.IsDisposed)
+                    _ringVertices.Dispose();
                 short[] indices = new short[MaxQuadsPerFlush * 6];
                 for (int quad = 0; quad < MaxQuadsPerFlush; ++quad)
                 {
@@ -1209,7 +1217,7 @@ namespace DuckGame
             }
         }
 
-        private void FlushSubBatches(int totalVerts, int subCount)
+        private void FlushSubBatches(int totalVerts, int subCount, ref Material prevMaterial, ref Effect prevEffect)
         {
             if (totalVerts == 0 || subCount == 0)
                 return;
@@ -1228,15 +1236,13 @@ namespace DuckGame
             _device.SetVertexBuffer(_ringVertices);
             _device.Indices = _quadIndices;
 
-            Material prevMaterial = null;
-            bool prevWasRedHot = false;
             for (int i = 0; i < subCount; i++)
             {
                 ref SubBatch sb = ref _subBatches[i];
                 if (prevMaterial != null && sb.Material == null)
                 {
                     _batch.Setup();
-                    prevWasRedHot = false;
+                    prevEffect = null;
                 }
                 prevMaterial = sb.Material;
                 if (!ReferenceEquals(_device.Textures[0], sb.Texture))
@@ -1244,10 +1250,10 @@ namespace DuckGame
                 if (sb.Material != null)
                 {
                     sb.Material.batchItem = sb.FirstItem;
-                    bool isRedHot = sb.Material is MaterialRedHot;
-                    if (!(isRedHot && prevWasRedHot))
+                    Effect matEffect = sb.Material.effect != null ? sb.Material.effect.effect : null;
+                    if (matEffect == null || !ReferenceEquals(matEffect, prevEffect))
                         sb.Material.SetMatrixTransform(_batch.fullMatrix);
-                    prevWasRedHot = isRedHot;
+                    prevEffect = matEffect;
                     sb.Material.Apply();
                 }
                 _device.DrawIndexedPrimitives(PrimitiveType.TriangleList, ringBase + sb.StartVertex, 0, sb.VertexCount, 0, sb.VertexCount / 4 * 2);

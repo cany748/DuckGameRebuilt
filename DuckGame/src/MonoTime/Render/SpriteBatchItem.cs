@@ -31,20 +31,6 @@ namespace DuckGame
         // quad); such an item is never recycled.
         internal bool retained;
 
-        // Back to the state of a new item, for reuse by the batcher.
-        internal void Reset()
-        {
-            usingspriteatlas = false;
-            NormalTexture = null;
-            Offsets = Vec2.Zero;
-            DepthIndex = 0f;
-            MetaData = null;
-            inPool = false;
-            Texture = null;
-            Material = null;
-            Depth = 0f;
-        }
-
         public MTSpriteBatchItem()
         {
             vertexTL = new VertexPositionColorTexture();

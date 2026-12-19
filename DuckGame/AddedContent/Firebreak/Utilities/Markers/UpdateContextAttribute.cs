@@ -13,11 +13,13 @@ namespace AddedContent.Firebreak
 
             // A delegate, not MethodInfo.Invoke: this runs every frame, and reflection stubs are
             // dynamic methods, which AOT platforms can only interpret.
-            public Action Invoke { get; private set; }
+            private Action _invoke;
+
+            public void Invoke() => _invoke();
 
             protected override void Implement()
             {
-                Invoke = ((MethodInfo)Member).CreateDelegate<Action>();
+                _invoke = (Action)Delegate.CreateDelegate(typeof(Action), (MethodInfo)Member);
                 All.Add(this);
             }
         }

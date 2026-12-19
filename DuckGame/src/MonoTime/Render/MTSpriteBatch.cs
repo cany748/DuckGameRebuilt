@@ -409,6 +409,7 @@ namespace DuckGame
             else
             {
                 batchItem.NormalTexture = texture;
+                batchItem.usingspriteatlas = false;
                 batchItem.Texture = texture.Texbase;//texture.nativeObject as Texture2D;
             }
             //if (!MTSpriteBatcher.Texidonthave.Contains(batchItem.Texture) && (batchItem.Texture == null || batchItem.Texture.Name == null || batchItem.Texture.Name != "SpriteAtlas"))
@@ -425,7 +426,6 @@ namespace DuckGame
             batchItem.Material = null;
             batchItem.Set(p1, p2, p3, p4, t1, t2, t3, t4, c);
         }
-        private static List<string> usednames = new List<string>();
         internal void DoDrawInternal(
           Tex2D texture,
           Vec4 destinationRectangle,
@@ -453,63 +453,26 @@ namespace DuckGame
                 _tempRect.width = texture.FastWidth();
                 _tempRect.height = texture.FastHeight();
             }
+
+            Tex2D drawTex;
             if ((fx == null || fx.spsupport) && !texture.skipSpriteAtlas && texture.TryGetAtlasOffset(out Microsoft.Xna.Framework.Rectangle offset))
             {
-                Tex2D atlasTex = Content.SpriteAtlasTex2D;
-                float atlasW = atlasTex.FastWidth();
-                float atlasH = atlasTex.FastHeight();
-                batchItem.NormalTexture = texture;
+                drawTex = Content.SpriteAtlasTex2D;
                 batchItem.usingspriteatlas = true;
-                batchItem.Texture = atlasTex.Texbase;
-                batchItem.Material = fx;
-                //offset
                 _tempRect.x += offset.Left;
                 _tempRect.y += offset.Top;
-                _texCoordTL.x = _tempRect.x / atlasW + edgeBias;
-                _texCoordTL.y = _tempRect.y / atlasH + edgeBias;
-                _texCoordBR.x = (_tempRect.x + _tempRect.width) / atlasW - edgeBias;
-                _texCoordBR.y = (_tempRect.y + _tempRect.height) / atlasH - edgeBias;
-                if ((effect & SpriteEffects.FlipVertically) != SpriteEffects.None)
-                {
-                    float y = _texCoordBR.y;
-                    _texCoordBR.y = _texCoordTL.y;
-                    _texCoordTL.y = y;
-                }
-                if ((effect & SpriteEffects.FlipHorizontally) != SpriteEffects.None)
-                {
-                    float x = _texCoordBR.x;
-                    _texCoordBR.x = _texCoordTL.x;
-                    _texCoordTL.x = x;
-                }
-                if (rotation == 0f)
-                    batchItem.SetAxisAligned(destinationRectangle.x, destinationRectangle.y, -origin.x, -origin.y, destinationRectangle.z, destinationRectangle.w, color, _texCoordTL, _texCoordBR);
-                else
-                    batchItem.Set(destinationRectangle.x, destinationRectangle.y, -origin.x, -origin.y, destinationRectangle.z, destinationRectangle.w, (float)Math.Sin(rotation), (float)Math.Cos(rotation), color, _texCoordTL, _texCoordBR);
-                if (Graphics.recordMetadata)
-                {
-                    batchItem.MetaData = new MTSpriteBatchItemMetaData
-                    {
-                        texture = atlasTex,
-                        rotation = rotation,
-                        color = color,
-                        tempRect = _tempRect,
-                        effect = effect,
-                        depth = depth
-                    };
-                }
-                if (!Graphics.skipReplayRender && Recorder.currentRecording != null && Graphics.currentRenderTarget == null && MonoMain.UpdateLerpState)
-                    Recorder.currentRecording.LogDraw(atlasTex.textureIndex, new Vec2(batchItem.vertexTL.Position.X, batchItem.vertexTL.Position.Y), new Vec2(batchItem.vertexBR.Position.X, batchItem.vertexBR.Position.Y), rotation, color, (short)_tempRect.x, (short)_tempRect.y, (short)(_tempRect.width * ((effect & SpriteEffects.FlipHorizontally) != SpriteEffects.None ? -1f : 1f)), (short)(_tempRect.height * ((effect & SpriteEffects.FlipVertically) != SpriteEffects.None ? -1f : 1f)), depth);
-                if (!autoFlush)
-                    return;
-                FlushIfNeeded();
-                return;
-
             }
+            else
+            {
+                drawTex = texture;
+                batchItem.usingspriteatlas = false;
+            }
+
             batchItem.NormalTexture = texture;
-            batchItem.Texture = texture.Texbase;
+            batchItem.Texture = drawTex.Texbase;
             batchItem.Material = fx;
-            float texW = texture.FastWidth();
-            float texH = texture.FastHeight();
+            float texW = drawTex.FastWidth();
+            float texH = drawTex.FastHeight();
             _texCoordTL.x = _tempRect.x / texW + edgeBias;
             _texCoordTL.y = _tempRect.y / texH + edgeBias;
             _texCoordBR.x = (_tempRect.x + _tempRect.width) / texW - edgeBias;
@@ -534,7 +497,7 @@ namespace DuckGame
             {
                 batchItem.MetaData = new MTSpriteBatchItemMetaData
                 {
-                    texture = texture,
+                    texture = drawTex,
                     rotation = rotation,
                     color = color,
                     tempRect = _tempRect,
@@ -543,21 +506,10 @@ namespace DuckGame
                 };
             }
             if (!Graphics.skipReplayRender && Recorder.currentRecording != null && Graphics.currentRenderTarget == null && MonoMain.UpdateLerpState)
-                Recorder.currentRecording.LogDraw(texture.textureIndex, new Vec2(batchItem.vertexTL.Position.X, batchItem.vertexTL.Position.Y), new Vec2(batchItem.vertexBR.Position.X, batchItem.vertexBR.Position.Y), rotation, color, (short)_tempRect.x, (short)_tempRect.y, (short)(_tempRect.width * ((effect & SpriteEffects.FlipHorizontally) != SpriteEffects.None ? -1f : 1f)), (short)(_tempRect.height * ((effect & SpriteEffects.FlipVertically) != SpriteEffects.None ? -1f : 1f)), depth);
+                Recorder.currentRecording.LogDraw(drawTex.textureIndex, new Vec2(batchItem.vertexTL.Position.X, batchItem.vertexTL.Position.Y), new Vec2(batchItem.vertexBR.Position.X, batchItem.vertexBR.Position.Y), rotation, color, (short)_tempRect.x, (short)_tempRect.y, (short)(_tempRect.width * ((effect & SpriteEffects.FlipHorizontally) != SpriteEffects.None ? -1f : 1f)), (short)(_tempRect.height * ((effect & SpriteEffects.FlipVertically) != SpriteEffects.None ? -1f : 1f)), depth);
             if (!autoFlush)
                 return;
             FlushIfNeeded();
-            //else
-            //{
-            //    string name = "null";
-            //    if (batchItem.Texture != null && batchItem.Texture.Name != null)
-            //    {
-            //        name = batchItem.Texture.Name;
-            //    }
-            //    //DevConsole.Log(name);
-            //}
-
-
         }
 
         public void DrawExistingBatchItem(MTSpriteBatchItem item)
@@ -580,21 +532,26 @@ namespace DuckGame
 
         public void DrawRecorderItem(ref RecorderFrameItem frame)
         {
-            MTSpriteBatchItem batchItem = _batcher.CreateBatchItemDepth(frame.depth);
-            batchItem.Depth = frame.depth;
+            Texture2D tex;
             if (frame.texture == -1)
             {
-                batchItem.Texture = Graphics.blankWhiteSquare.nativeObject as Texture2D;
+                tex = Graphics.blankWhiteSquare.nativeObject as Texture2D;
             }
             else
             {
                 Tex2D tex2DfromIndex = Content.GetTex2DFromIndex(frame.texture);
                 if (tex2DfromIndex == null)
                     return;
-                batchItem.Texture = tex2DfromIndex.nativeObject as Texture2D;
+                tex = tex2DfromIndex.nativeObject as Texture2D;
             }
-            if (batchItem.Texture == null)
+            if (tex == null)
                 return;
+            MTSpriteBatchItem batchItem = _batcher.CreateBatchItemDepth(frame.depth);
+            batchItem.Depth = frame.depth;
+            batchItem.Texture = tex;
+            batchItem.NormalTexture = null;
+            batchItem.Material = null;
+            batchItem.usingspriteatlas = false;
             float num1 = Math.Abs(frame.texW);
             float num2 = Math.Abs(frame.texH);
             _texCoordTL.x = frame.texX / (float)batchItem.Texture.Width + edgeBias;

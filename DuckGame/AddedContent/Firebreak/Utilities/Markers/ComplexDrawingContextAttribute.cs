@@ -25,7 +25,7 @@ namespace AddedContent.Firebreak
                 if (parameters.Length != 1 || parameters[0].ParameterType != typeof(Layer))
                     throw new TargetParameterCountException("ComplexDrawingContext method structure should be FUNC(DuckGame.Layer)");
                 
-                _invoke = method.CreateDelegate<Action<Layer>>();
+                _invoke = (Action<Layer>)Delegate.CreateDelegate(typeof(Action<Layer>), method);
                 AllDrawingContexts.Add(this);
             }
 

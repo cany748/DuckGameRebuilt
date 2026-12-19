@@ -20,6 +20,7 @@ namespace DuckGame
 
         private Effect _cachedParamEffect;
         private EffectParameter _matrixTransformParam;
+        private EffectTechnique _cachedTechnique;
         private EffectPass _singlePass;
 
         internal void SetMatrixTransform(Matrix value)
@@ -36,8 +37,9 @@ namespace DuckGame
         {
             _cachedParamEffect = e;
             _matrixTransformParam = e.Parameters["MatrixTransform"];
-            EffectPassCollection passes = e.CurrentTechnique.Passes;
-            _singlePass = passes.Count == 1 ? passes[0] : null;
+            _cachedTechnique = e.CurrentTechnique;
+            EffectPassCollection passes = _cachedTechnique?.Passes;
+            _singlePass = passes != null && passes.Count == 1 ? passes[0] : null;
         }
 
         public virtual void SetValue(string name, float value) => _effect?.effect.Parameters[name]?.SetValue(value);
@@ -63,7 +65,7 @@ namespace DuckGame
             Effect e = _effect.effect;
             if (!ReferenceEquals(e, _cachedParamEffect))
                 CacheEffectParams(e);
-            if (_singlePass != null && ReferenceEquals(e.CurrentTechnique.Passes[0], _singlePass))
+            if (_singlePass != null && ReferenceEquals(e.CurrentTechnique, _cachedTechnique))
             {
                 _singlePass.Apply();
                 return;

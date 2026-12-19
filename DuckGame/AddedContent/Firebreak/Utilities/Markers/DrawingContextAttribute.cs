@@ -62,7 +62,7 @@ namespace AddedContent.Firebreak
             protected override void Implement()
             {
                 Name = CustomID ?? Member.Name;
-                _invoke = ((MethodInfo)Member).CreateDelegate<Action>();
+                _invoke = (Action)Delegate.CreateDelegate(typeof(Action), (MethodInfo)Member);
                 AllDrawingContexts.Add(this);
             }
 

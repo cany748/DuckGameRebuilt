@@ -331,14 +331,21 @@ namespace DuckGame
 
         public virtual void Update()
         {
-            if (_transparentRemove.Count > 0 || _opaqueRemove.Count > 0)
-                ++version;
-            foreach (Thing thing in _transparentRemove)
-                _transparent.Remove(thing);
-            foreach (Thing thing in _opaqueRemove)
-                _opaque.Remove(thing);
-            _transparentRemove.Clear();
-            _opaqueRemove.Clear();
+            if (_transparentRemove.Count > 0)
+            {
+                bool removed = false;
+                foreach (Thing thing in _transparentRemove)
+                    removed |= _transparent.Remove(thing);
+                if (removed)
+                    ++version;
+                _transparentRemove.Clear();
+            }
+            if (_opaqueRemove.Count > 0)
+            {
+                foreach (Thing thing in _opaqueRemove)
+                    _opaque.Remove(thing);
+                _opaqueRemove.Clear();
+            }
         }
 
         public virtual void Begin(bool transparent, bool isTargetDraw = false)

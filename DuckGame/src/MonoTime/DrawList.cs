@@ -43,7 +43,6 @@ namespace DuckGame
 
         public void Add(Thing obj)
         {
-            ++version;
             if (obj.opaque)
             {
                 _opaque.Add(obj);
@@ -51,23 +50,22 @@ namespace DuckGame
             }
             else
             {
-                _transparent.Add(obj);
+                if (_transparent.Add(obj))
+                    ++version;
                 _transparentRemove.Remove(obj);
             }
         }
 
         public void Remove(Thing obj)
         {
-            ++version;
             if (obj.opaque)
                 _opaque.Remove(obj);
-            else
-                _transparent.Remove(obj);
+            else if (_transparent.Remove(obj))
+                ++version;
         }
 
         public void RemoveSoon(Thing obj)
         {
-            ++version;
             if (obj.opaque)
                 _opaqueRemove.Add(obj);
             else
@@ -76,11 +74,17 @@ namespace DuckGame
 
         public void Clear()
         {
-            ++version;
+            if (_transparent.Count > 0 || _transparentCount > 0)
+                ++version;
             _transparent.Clear();
             _transparentRemove.Clear();
             _opaque.Clear();
             _opaqueRemove.Clear();
+            if (_transparentCount > 0)
+            {
+                System.Array.Clear(_transparentBuf, 0, _transparentCount);
+                _transparentCount = 0;
+            }
         }
     }
 }

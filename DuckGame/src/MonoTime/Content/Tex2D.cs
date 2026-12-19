@@ -37,6 +37,7 @@ namespace DuckGame
         private System.Collections.Generic.Dictionary<string, Microsoft.Xna.Framework.Rectangle> _atlasDictionary;
         private int _atlasCount = -1;
         private Texture2D _atlasBase;
+        private string _atlasName;
         private bool _atlasFound;
         private Microsoft.Xna.Framework.Rectangle _atlasOffset;
 
@@ -44,7 +45,7 @@ namespace DuckGame
         internal bool TryGetAtlasOffset(out Microsoft.Xna.Framework.Rectangle offset)
         {
             System.Collections.Generic.Dictionary<string, Microsoft.Xna.Framework.Rectangle> atlas = Content.offests;
-            if (!ReferenceEquals(atlas, _atlasDictionary) || atlas.Count != _atlasCount || !ReferenceEquals(_base, _atlasBase))
+            if (!ReferenceEquals(atlas, _atlasDictionary) || atlas.Count != _atlasCount || !ReferenceEquals(_base, _atlasBase) || !ReferenceEquals(_base?.Name, _atlasName))
                 RefreshAtlasOffset(atlas);
             offset = _atlasOffset;
             return _atlasFound;
@@ -56,6 +57,7 @@ namespace DuckGame
             _atlasCount = atlas.Count;
             _atlasBase = _base;
             string name = _base?.Name;
+            _atlasName = name;
             // The atlas is built from the PNGs; a texture loaded from an XNB of another size (the 14x14 button
             // icons are 13x14 in the atlas) would read the neighbouring sprite past the edge, so it is drawn
             // from its own texture.
@@ -70,11 +72,19 @@ namespace DuckGame
         internal int _baseHeight = -1;
         internal bool _isScaled;
 
+#if SWITCH
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
         internal int FastWidth() => _isScaled ? width : _baseWidth;
 
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
         internal int FastHeight() => _isScaled ? height : _baseHeight;
+#else
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        internal int FastWidth() => width;
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        internal int FastHeight() => height;
+#endif
 
         private void SetBase(Texture2D tex)
         {

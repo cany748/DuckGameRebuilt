@@ -450,7 +450,7 @@ namespace DuckGame
         {
             text = LangHandler.Convert(text);
             bool flag1 = false;
-            if (input == null)
+            if (input == null && text.IndexOf(spritechar) >= 0)
             {
                 if (!MonoMain.started)
                 {
