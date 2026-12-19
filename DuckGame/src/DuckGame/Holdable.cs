@@ -387,8 +387,8 @@ namespace DuckGame
                     grounded = false;
                 if (duck == null || duck.holdObject is TapedGun && !(this is Equipment))
                     UpdateAction();
-                solidImpacting.Clear();
-                impacting.Clear();
+                _solidImpactingSet.Clear();
+                _impactingSet.Clear();
                 triggerAction = false;
             }
             else

@@ -185,6 +185,8 @@ namespace DuckGame
           Ragdoll doll)
           : base(xpos, ypos)
         {
+            _customWeight = true;
+            _customGravity = true;
             if (persona == null)
                 persona = Persona.Duck1;
             _sprite = new SpriteMap("crate", 16, 16);

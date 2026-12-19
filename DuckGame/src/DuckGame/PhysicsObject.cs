@@ -46,7 +46,7 @@ namespace DuckGame
         private Vec2 _lastrealcollidepos;
         private Vec2 _lastrealcollidesize;
         private Vec2 _lastrealcollideoffset;
-        protected bool _inPhysicsLoop;
+        internal bool _customGravity;
         protected Vec2 _lastPosition = Vec2.Zero;
         protected Vec2 _lastVelocity = Vec2.Zero;
         public bool inRewindLoop;
@@ -162,16 +162,16 @@ namespace DuckGame
 
         public Thing impactingThing
         {
-            get => impacting.Count == 0 ? null : (Thing)impacting.ElementAt(0);
+            get => _impactingSet.FirstOrDefault();
             set
             {
                 if (value != null && value != this)
                 {
-                    impacting.Clear();
-                    impacting.Add(value as MaterialThing);
+                    _impactingSet.Clear();
+                    _impactingSet.Add(value as MaterialThing);
                 }
                 else
-                    impacting.Clear();
+                    _impactingSet.Clear();
             }
         }
 
@@ -187,6 +187,9 @@ namespace DuckGame
 
         public virtual float currentGravity => gravity * gravMultiplier * floatMultiplier;
 
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        internal float FastGravity() => _customGravity ? currentGravity : (gravity * gravMultiplier * floatMultiplier);
+
         public MaterialThing collideLeft => _collideLeft;
 
         public MaterialThing collideRight => _collideRight;
@@ -199,17 +202,21 @@ namespace DuckGame
 
         public MaterialThing wallCollideRight => _wallCollideRight;
 
-        public override float impactPowerV => base.impactPowerV - (vSpeed > 0 ? currentGravity * weightMultiplierInvTotal : 0f);
+        public sealed override float impactPowerV => FastImpactPowerV();
 
-        public override float hSpeed
+        public sealed override float hSpeed
         {
+            [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
             get => !_inPhysicsLoop ? _hSpeed : lastHSpeed;
+            [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
             set => _hSpeed = value;
         }
 
-        public override float vSpeed
+        public sealed override float vSpeed
         {
+            [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
             get => !_inPhysicsLoop ? _vSpeed : lastVSpeed;
+            [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
             set => _vSpeed = value;
         }
 
@@ -231,6 +238,7 @@ namespace DuckGame
         public PhysicsObject(float xval, float yval)
           : base(xval, yval)
         {
+            _isPhysicsObject = true;
             syncPriority = GhostPriority.Normal;
             gravity = !TeamSelect2.Enabled("MOOGRAV") ? 0.2f : 0.1f;
             _physicsIndex = GetGlobalIndex();
@@ -521,13 +529,13 @@ namespace DuckGame
             _lastPosition = position;
             _lastVelocity = velocity;
             base.Update();
-            if (!solid || !enablePhysics || level != null && !level.simulatePhysics)
+            if (!_solid || !enablePhysics || level != null && !level.simulatePhysics)
             {
                 //lastGrounded = DateTime.Now;
-                if (solid)
+                if (_solid)
                     return;
-                solidImpacting.Clear();
-                impacting.Clear();
+                _solidImpactingSet.Clear();
+                _impactingSet.Clear();
             }
             else
             {
@@ -555,36 +563,36 @@ namespace DuckGame
                 {
                     if (clip.Count > 0)
                         PruneNonOverlapping(clip, selfLeft, selfTop, selfRight, selfBottom);
-                    if (impacting.Count > 0)
-                        PruneNonOverlapping(impacting, selfLeft, selfTop, selfRight, selfBottom);
+                    if (_impactingSet.Count > 0)
+                        _impactingSet.PruneNonOverlapping(selfLeft, selfTop, selfRight, selfBottom);
                 }
                 if (_sleeping)
                 {//(_collideBottom is PhysicsObject)
-                    if (hSpeed == 0 && this.vSpeed == 0 && heat <= 0 && !_awaken && (!(_lastrealcollideBottom is PhysicsObject) || (!_lastrealcollideBottom.removeFromLevel && (_lastrealcollideBottom.position.x - _lastrealcollidepos.x) == 0 && (_lastrealcollideBottom.position.y - _lastrealcollidepos.y) == 0 && _lastrealcollidesize == _lastrealcollideBottom.collisionSize && _lastrealcollideoffset == _lastrealcollideBottom.collisionOffset
+                    if (_hSpeed == 0 && _vSpeed == 0 && heat <= 0 && !_awaken && (!(_lastrealcollideBottom is PhysicsObject) || (!_lastrealcollideBottom.removeFromLevel && (_lastrealcollideBottom.position.x - _lastrealcollidepos.x) == 0 && (_lastrealcollideBottom.position.y - _lastrealcollidepos.y) == 0 && _lastrealcollidesize == _lastrealcollideBottom.collisionSize && _lastrealcollideoffset == _lastrealcollideBottom.collisionOffset
                         && _lastrealcollideBottom.grounded && (_lastrealcollideBottom as PhysicsObject).sleeping)))
                         return;
                     _sleeping = false;
                     _awaken = false;
                 }
-                if (!skipClip && solidImpacting.Count > 0)
-                    PruneNonOverlapping(solidImpacting, selfLeft, selfTop, selfRight, selfBottom);
+                if (!skipClip && _solidImpactingSet.Count > 0)
+                    _solidImpactingSet.PruneNonOverlapping(selfLeft, selfTop, selfRight, selfBottom);
                 float currentFriction = this.currentFriction;
                 if (sliding || crouch)
                     currentFriction *= 0.28f;
                 float num1 = currentFriction * specialFrictionMod;
                 if (owner is Duck)
                     gravMultiplier = 1f;
-                if (hSpeed > -num1 && hSpeed < num1)
-                    hSpeed = 0f;
+                if (_hSpeed > -num1 && _hSpeed < num1)
+                    _hSpeed = 0f;
                 if (duck)
                 {
-                    if (hSpeed > 0) hSpeed -= num1;
-                    if (hSpeed < 0) hSpeed += num1;
+                    if (_hSpeed > 0) _hSpeed -= num1;
+                    if (_hSpeed < 0) _hSpeed += num1;
                 }
                 else if (grounded)
                 {
-                    if (hSpeed > 0) hSpeed -= num1;
-                    if (hSpeed < 0) hSpeed += num1;
+                    if (_hSpeed > 0) _hSpeed -= num1;
+                    if (_hSpeed < 0) _hSpeed += num1;
                 }
                 else
                 {
@@ -604,46 +612,46 @@ namespace DuckGame
                                 break;
                         }
                     }
-                    if (hSpeed > 0) hSpeed -= num1 * 0.7f * airFrictionMult;
-                    if (hSpeed < 0) hSpeed += num1 * 0.7f * airFrictionMult;
+                    if (_hSpeed > 0) _hSpeed -= num1 * 0.7f * airFrictionMult;
+                    if (_hSpeed < 0) _hSpeed += num1 * 0.7f * airFrictionMult;
                 }
-                if (hSpeed > hMax) hSpeed = hMax;
-                if (hSpeed < -hMax) hSpeed = -hMax;
+                if (_hSpeed > hMax) _hSpeed = hMax;
+                if (_hSpeed < -hMax) _hSpeed = -hMax;
                 Vec2 p1_1 = topLeft + new Vec2(0f, 0.5f);
                 Vec2 p2_1 = bottomRight + new Vec2(0f, -0.5f);
-                lastHSpeed = hSpeed;
-                if (hSpeed != 0)
+                lastHSpeed = _hSpeed;
+                if (_hSpeed != 0)
                 {
-                    int num3 = (int)Math.Ceiling(Math.Abs(this.hSpeed) / 4);
-                    float hSpeed = this.hSpeed;
-                    if (this.hSpeed < 0)
+                    int num3 = (int)Math.Ceiling(Math.Abs(_hSpeed) / 4);
+                    float hSpeed = _hSpeed;
+                    if (_hSpeed < 0)
                     {
-                        p1_1.x += this.hSpeed;
+                        p1_1.x += _hSpeed;
                         p2_1.x -= 2f;
                     }
                     else
                     {
-                        p2_1.x += this.hSpeed;
+                        p2_1.x += _hSpeed;
                         p1_1.x += 2f;
                     }
                     Level.current.things.CollisionRectAllMaterial(p1_1, p2_1, this, ref _hitThings, out _hitThingsCount);
-                    if (Network.isActive && !isServerForObject && Math.Abs(this.hSpeed) > 0.5f)
+                    if (Network.isActive && !isServerForObject && Math.Abs(_hSpeed) > 0.5f)
                     {
                         _hitDucks.Clear();
-                        Level.CheckRectAll(p1_1 + new Vec2(this.hSpeed * 2f, 0f), p2_1 + new Vec2(this.hSpeed * 2f, 0f), _hitDucks);
+                        Level.CheckRectAll(p1_1 + new Vec2(_hSpeed * 2f, 0f), p2_1 + new Vec2(_hSpeed * 2f, 0f), _hitDucks);
                         foreach (Duck hitDuck in _hitDucks)
                         {
-                            if (this.hSpeed > 0) hitDuck.Impact(this, ImpactedFrom.Left, true);
-                            else if (this.hSpeed < 0) hitDuck.Impact(this, ImpactedFrom.Right, true);
+                            if (_hSpeed > 0) hitDuck.Impact(this, ImpactedFrom.Left, true);
+                            else if (_hSpeed < 0) hitDuck.Impact(this, ImpactedFrom.Right, true);
                         }
                     }
                     if (_hitThingsCount > 1)
                     {
-                        SortHitThings(_hitThings, _hitThingsCount, this.hSpeed > 0 ? 0 : 1);
+                        SortHitThings(_hitThings, _hitThingsCount, _hSpeed > 0 ? 0 : 1);
                     }
                     for (int index = 0; index < num3; ++index)
                     {
-                        float num4 = this.hSpeed / num3;
+                        float num4 = _hSpeed / num3;
                         if (num4 != 0 && Math.Sign(num4) == Math.Sign(hSpeed))
                         {
                             x += num4;
@@ -652,14 +660,14 @@ namespace DuckGame
                             for (int hitIdx = 0; hitIdx < _hitThingsCount; ++hitIdx)
                             {
                                 MaterialThing hitThing = _hitThings[hitIdx].Item;
-                                if (hitThing.solid && (!flag2 || hitThing.isBlock) && (planeOfExistence == 4 || hitThing.planeOfExistence == planeOfExistence) && (clip.Count == 0 || !clip.Contains(hitThing)) && (hitThing.clip.Count == 0 || !hitThing.clip.Contains(this)))
+                                if (hitThing._solid && (!flag2 || hitThing.isBlock) && (planeOfExistence == 4 || hitThing.planeOfExistence == planeOfExistence) && (clip.Count == 0 || !clip.Contains(hitThing)) && (hitThing.clip.Count == 0 || !hitThing.clip.Contains(this)))
                                 {
                                     Vec2 position = this.position;
                                     bool flag3 = false;
                                     if (hitThing.left <= right && hitThing.left > left)
                                     {
                                         flag3 = true;
-                                        if (this.hSpeed > 0)
+                                        if (lastHSpeed > 0)
                                         {
                                             _collideRight = hitThing;
                                             if (hitThing.isBlock)
@@ -674,7 +682,7 @@ namespace DuckGame
                                     if (hitThing.right >= left && hitThing.right < right)
                                     {
                                         flag3 = true;
-                                        if (this.hSpeed < 0)
+                                        if (lastHSpeed < 0)
                                         {
                                             _collideLeft = hitThing;
                                             if (hitThing.isBlock)
@@ -701,33 +709,31 @@ namespace DuckGame
                     }
                 }
                 //if (flag1) x = num2;
-                if (this.vSpeed > vMax) this.vSpeed = vMax;
-                if (this.vSpeed < -vMax) this.vSpeed = -vMax;
-                this.vSpeed += currentGravity;
+                if (_vSpeed > vMax) _vSpeed = vMax;
+                if (_vSpeed < -vMax) _vSpeed = -vMax;
+                _vSpeed += FastGravity();
                 grounded = false;
                 framesSinceGrounded++;
-                if (this.vSpeed <= 0) Math.Floor(this.vSpeed);
-                else Math.Ceiling(this.vSpeed);
                 Vec2 p1_2 = topLeft + new Vec2(0.5f, 0f);
                 Vec2 p2_2 = bottomRight + new Vec2(-0.5f, 0f);
                 float num5 = -9999f;
                 bool flag4 = false;
-                float vSpeed = this.vSpeed;
-                lastVSpeed = this.vSpeed;
-                if (this.vSpeed < 0)
+                float vSpeed = _vSpeed;
+                lastVSpeed = _vSpeed;
+                if (_vSpeed < 0)
                 {
-                    p1_2.y += this.vSpeed;
+                    p1_2.y += _vSpeed;
                     p2_2.y -= 2f;
                 }
                 else
                 {
-                    p2_2.y += this.vSpeed;
+                    p2_2.y += _vSpeed;
                     p1_2.y += 2f;
                 }
                 Level.current.things.CollisionRectAllMaterial(p1_2, p2_2, this, ref _hitThings, out _hitThingsCount);
                 if (_hitThingsCount > 1)
                 {
-                    SortHitThings(_hitThings, _hitThingsCount, this.vSpeed > 0 ? 2 : 3);
+                    SortHitThings(_hitThings, _hitThingsCount, _vSpeed > 0 ? 2 : 3);
                 }
 
                 //double top = this.top; WHATS THE POINT OF THIS?????????? -Lucky
@@ -738,10 +744,10 @@ namespace DuckGame
                 //{
                 //    int num6 = !duck.inputProfile.Down(Triggers.Down) ? 0 : (duck._jumpValid > 0 ? 1 : 0);
                 //}
-                int num7 = (int)Math.Ceiling(Math.Abs(this.vSpeed) / 4f);
+                int num7 = (int)Math.Ceiling(Math.Abs(_vSpeed) / 4f);
                 for (int index1 = 0; index1 < num7; ++index1)
                 {
-                    float num8 = this.vSpeed / num7;
+                    float num8 = _vSpeed / num7;
                     if (num8 != 0 && Math.Sign(num8) == Math.Sign(vSpeed))
                     {
                         y += num8;
@@ -753,16 +759,16 @@ namespace DuckGame
                             {
                                 flag4 = true;
                                 _curPuddle = hitThing as FluidPuddle;
-                                if (hitThing.top < bottom - 2f && hitThing.collisionSize.y > 2f) num5 = hitThing.top;
+                                if (hitThing.top < bottom - 2f && hitThing._collisionSize.y > 2f) num5 = hitThing.top;
                             }
-                            if (hitThing.solid && (planeOfExistence == 4 || hitThing.planeOfExistence == planeOfExistence) && (clip.Count == 0 || !clip.Contains(hitThing)) && (hitThing.clip.Count == 0 || !hitThing.clip.Contains(this)))
+                            if (hitThing._solid && (planeOfExistence == 4 || hitThing.planeOfExistence == planeOfExistence) && (clip.Count == 0 || !clip.Contains(hitThing)) && (hitThing.clip.Count == 0 || !hitThing.clip.Contains(this)))
                             {
                                 Vec2 position = this.position;
                                 bool flag5 = false;
                                 if (hitThing.bottom >= top && hitThing.top < top)
                                 {
                                     flag5 = true;
-                                    if (this.vSpeed < 0)
+                                    if (lastVSpeed < 0)
                                     {
                                         double y = this.y;
                                         _collideTop = hitThing;
@@ -773,7 +779,7 @@ namespace DuckGame
                                 if (hitThing.top <= bottom && hitThing.bottom > bottom)
                                 {
                                     flag5 = true;
-                                    if (this.vSpeed > 0)
+                                    if (lastVSpeed > 0)
                                     {
                                         //EnergyScimitar energyScimitar = this as EnergyScimitar;
                                         if (!(hitThing is FluidPuddle) || buoyancy > 0f)
@@ -937,45 +943,49 @@ namespace DuckGame
                     {
                         x = with.left + (x - right);
                         SolidImpact(with, from);
-                        if (hSpeed > -hSpeed * bouncy)
+                        float hs = FastHSpeed();
+                        if (hs > -hs * bouncy)
                         {
-                            hSpeed = -hSpeed * bouncy;
-                            if (Math.Abs(hSpeed) < 0.1f)
-                                hSpeed = 0f;
+                            _hSpeed = -hs * bouncy;
+                            if (Math.Abs(FastHSpeed()) < 0.1f)
+                                _hSpeed = 0f;
                         }
                     }
                     if (from == ImpactedFrom.Left)
                     {
                         x = with.right + (x - left);
                         SolidImpact(with, from);
-                        if (hSpeed < -hSpeed * bouncy)
+                        float hs = FastHSpeed();
+                        if (hs < -hs * bouncy)
                         {
-                            hSpeed = -hSpeed * bouncy;
-                            if (Math.Abs(hSpeed) < 0.1f)
-                                hSpeed = 0f;
+                            _hSpeed = -hs * bouncy;
+                            if (Math.Abs(FastHSpeed()) < 0.1f)
+                                _hSpeed = 0f;
                         }
                     }
                     if (from == ImpactedFrom.Top)
                     {
                         y = (with.bottom + (y - top) + 1f);
                         SolidImpact(with, from);
-                        if (vSpeed < -vSpeed * bouncy)
+                        float vs = FastVSpeed();
+                        if (vs < -vs * bouncy)
                         {
-                            vSpeed = -vSpeed * bouncy;
-                            if (Math.Abs(vSpeed) < 0.1f)
-                                vSpeed = 0f;
+                            _vSpeed = -vs * bouncy;
+                            if (Math.Abs(FastVSpeed()) < 0.1f)
+                                _vSpeed = 0f;
                         }
                     }
                     if (from == ImpactedFrom.Bottom)
                     {
                         y = with.top + (y - bottom);
                         SolidImpact(with, from);
-                        if (vSpeed > -vSpeed * bouncy)
+                        float vs = FastVSpeed();
+                        if (vs > -vs * bouncy)
                         {
-                            vSpeed = -vSpeed * bouncy;
-                            if (Math.Abs(vSpeed) < 0.1f || (bouncy != 0f && Math.Abs(_vSpeed) < 0.1f))
+                            _vSpeed = -vs * bouncy;
+                            if (Math.Abs(FastVSpeed()) < 0.1f || (bouncy != 0f && Math.Abs(_vSpeed) < 0.1f))
                             {
-                                vSpeed = 0f;
+                                _vSpeed = 0f;
                             }
                         }
                         grounded = true;
@@ -986,18 +996,19 @@ namespace DuckGame
                     flag2 = false;
                     if (from == ImpactedFrom.Bottom)
                     {
-                        if (with is PhysicsObject && (!with.grounded || Math.Abs(with.vSpeed) >= 0.3f) || with.top + (vSpeed + 2f) <= bottom || _skipPlatforms || _skipAutoPlatforms && with is AutoPlatform)
+                        if (with._isPhysicsObject && (!with.grounded || Math.Abs(with.FastVSpeed()) >= 0.3f) || with.top + (FastVSpeed() + 2f) <= bottom || _skipPlatforms || _skipAutoPlatforms && with is AutoPlatform)
                             return;
                         with.SolidImpact(this, ImpactedFrom.Top);
                         if (with.destroyed)
                             return;
                         y = with.top + (y - bottom);
                         SolidImpact(with, from);
-                        if (vSpeed > -vSpeed * bouncy)
+                        float vs = FastVSpeed();
+                        if (vs > -vs * bouncy)
                         {
-                            vSpeed = -vSpeed * bouncy;
-                            if (Math.Abs(vSpeed) < 0.1f || (bouncy != 0f && Math.Abs(_vSpeed) < 0.1f))
-                                vSpeed = 0f;
+                            _vSpeed = -vs * bouncy;
+                            if (Math.Abs(FastVSpeed()) < 0.1f || (bouncy != 0f && Math.Abs(_vSpeed) < 0.1f))
+                                _vSpeed = 0f;
                         }
                         grounded = true;
                         break;
@@ -1009,17 +1020,17 @@ namespace DuckGame
             }
             if (flag1)
             {
-                if (!flag2 && !impacting.Contains(with))
+                if (!flag2 && !_impactingSet.Contains(with))
                 {
                     base.Impact(with, from, solidImpact);
-                    impacting.Add(with);
+                    _impactingSet.Add(with);
                 }
                 else
                 {
-                    if (!flag2 || solidImpacting.Contains(with))
+                    if (!flag2 || _solidImpactingSet.Contains(with))
                         return;
                     base.Impact(with, from, solidImpact);
-                    solidImpacting.Add(with);
+                    _solidImpactingSet.Add(with);
                 }
             }
             else

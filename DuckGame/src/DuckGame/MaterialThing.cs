@@ -20,9 +20,97 @@ namespace DuckGame
         public bool destructive;
         public bool onlyCrush;
         protected bool _dontCrush;
+        internal struct SmallMaterialSet
+        {
+            private QuadTreeObjectList.MaterialThingSlot[] _items;
+            public int Count;
+
+            [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+            public bool Contains(MaterialThing item)
+            {
+                int n = Count;
+                if (n == 0)
+                    return false;
+                QuadTreeObjectList.MaterialThingSlot[] items = _items;
+                for (int i = 0; i < n; i++)
+                {
+                    if (ReferenceEquals(items[i].Item, item))
+                        return true;
+                }
+                return false;
+            }
+
+            public void Add(MaterialThing item)
+            {
+                int n = Count;
+                QuadTreeObjectList.MaterialThingSlot[] items = _items;
+                for (int i = 0; i < n; i++)
+                {
+                    if (ReferenceEquals(items[i].Item, item))
+                        return;
+                }
+                if (items == null)
+                {
+                    items = new QuadTreeObjectList.MaterialThingSlot[4];
+                    _items = items;
+                }
+                else if (n == items.Length)
+                {
+                    Array.Resize(ref items, n * 2);
+                    _items = items;
+                }
+                items[n].Item = item;
+                Count = n + 1;
+            }
+
+            [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+            public MaterialThing FirstOrDefault() => Count > 0 ? _items[0].Item : null;
+
+            [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+            public void Clear()
+            {
+                int n = Count;
+                if (n > 0)
+                {
+                    QuadTreeObjectList.MaterialThingSlot[] items = _items;
+                    for (int i = 0; i < n; i++)
+                        items[i].Item = null;
+                    Count = 0;
+                }
+            }
+
+            public void PruneNonOverlapping(float selfLeft, float selfTop, float selfRight, float selfBottom)
+            {
+                int n = Count;
+                if (n == 0)
+                    return;
+                QuadTreeObjectList.MaterialThingSlot[] items = _items;
+                int write = 0;
+                for (int i = 0; i < n; i++)
+                {
+                    MaterialThing t = items[i].Item;
+                    if (t != null && t.OverlapsRect(selfLeft, selfTop, selfRight, selfBottom))
+                    {
+                        if (write != i)
+                            items[write].Item = t;
+                        write++;
+                    }
+                }
+                for (int i = write; i < n; i++)
+                    items[i].Item = null;
+                Count = write;
+            }
+        }
+
         private HashSet<MaterialThing> _clip = new HashSet<MaterialThing>();
-        private HashSet<MaterialThing> _impacting = new HashSet<MaterialThing>();
-        private HashSet<MaterialThing> _solidImpacting = new HashSet<MaterialThing>();
+        internal SmallMaterialSet _impactingSet;
+        internal SmallMaterialSet _solidImpactingSet;
+        private HashSet<MaterialThing> _impacting;
+        private HashSet<MaterialThing> _solidImpacting;
+        protected internal bool _inPhysicsLoop;
+        internal bool _isPhysicsObject;
+        internal bool _customWeight;
+        internal bool _customPersonalImpact;
         private byte _planeOfExistence = 4;
         public bool _didImpactSound;
         public bool _grounded;
@@ -107,13 +195,13 @@ namespace DuckGame
 
         public HashSet<MaterialThing> impacting
         {
-            get => _impacting;
+            get => _impacting ?? (_impacting = new HashSet<MaterialThing>());
             set => _impacting = value;
         }
 
         public HashSet<MaterialThing> solidImpacting
         {
-            get => _solidImpacting;
+            get => _solidImpacting ?? (_solidImpacting = new HashSet<MaterialThing>());
             set => _solidImpacting = value;
         }
 
@@ -236,9 +324,32 @@ namespace DuckGame
             base.DoTerminate();
         }
 
-        public virtual float impactPowerH => Math.Abs(hSpeed) * weightMultiplierInvTotal;
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        internal float FastHSpeed() => _inPhysicsLoop ? lastHSpeed : _hSpeed;
 
-        public virtual float impactPowerV => Math.Abs(vSpeed) * weightMultiplierInvTotal;
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        internal float FastVSpeed() => _inPhysicsLoop ? lastVSpeed : _vSpeed;
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        internal float FastWeightMultiplierInvTotal() => (_customWeight ? weight : _weight) / 5f;
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        internal float FastImpactPowerH() => Math.Abs(FastHSpeed()) * FastWeightMultiplierInvTotal();
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        internal float FastImpactPowerV()
+        {
+            float vs = FastVSpeed();
+            float wInv = FastWeightMultiplierInvTotal();
+            float p = Math.Abs(vs) * wInv;
+            if (_isPhysicsObject && vs > 0f)
+                p -= System.Runtime.CompilerServices.Unsafe.As<PhysicsObject>(this).FastGravity() * wInv;
+            return p;
+        }
+
+        public virtual float impactPowerH => FastImpactPowerH();
+
+        public virtual float impactPowerV => Math.Abs(FastVSpeed()) * FastWeightMultiplierInvTotal();
 
         public float impactDirectionH => hSpeed * weightMultiplierInvTotal;
 
@@ -476,13 +587,17 @@ namespace DuckGame
             _burnWaitTimer = new ActionTimer(this, 0.05f, reset: false);
         }
 
-        protected float CalculateImpactPower(MaterialThing with, ImpactedFrom from) => from == ImpactedFrom.Left || from == ImpactedFrom.Right ? impactPowerH + with.impactPowerH : impactPowerV + with.impactPowerV;
+        protected float CalculateImpactPower(MaterialThing with, ImpactedFrom from) => from == ImpactedFrom.Left || from == ImpactedFrom.Right ? FastImpactPowerH() + with.FastImpactPowerH() : FastImpactPowerV() + with.FastImpactPowerV();
 
-        protected virtual float CalculatePersonalImpactPower(MaterialThing with, ImpactedFrom from) => Math.Abs(from == ImpactedFrom.Left || from == ImpactedFrom.Right ? impactPowerH : impactPowerV);
+        protected virtual float CalculatePersonalImpactPower(MaterialThing with, ImpactedFrom from) => Math.Abs(from == ImpactedFrom.Left || from == ImpactedFrom.Right ? FastImpactPowerH() : FastImpactPowerV());
 
         public virtual void Impact(MaterialThing with, ImpactedFrom from, bool solidImpact)
         {
-            if (with.ignoreCollisions || ignoreCollisions || CalculateImpactPower(with, from) <= _impactThreshold)
+            if (with.ignoreCollisions || ignoreCollisions)
+                return;
+            bool horiz = from == ImpactedFrom.Left || from == ImpactedFrom.Right;
+            float impactPower = horiz ? (FastImpactPowerH() + with.FastImpactPowerH()) : (FastImpactPowerV() + with.FastImpactPowerV());
+            if (impactPower <= _impactThreshold)
                 return;
             if (!with.onlyCrush || from == ImpactedFrom.Top)
                 OnSoftImpact(with, from);
@@ -497,10 +612,15 @@ namespace DuckGame
         {
             if (with.ignoreCollisions || ignoreCollisions)
                 return;
-            double impactPower = CalculateImpactPower(with, from);
+            bool horiz = from == ImpactedFrom.Left || from == ImpactedFrom.Right;
+            float myPower = horiz ? FastImpactPowerH() : FastImpactPowerV();
+            float withPower = horiz ? with.FastImpactPowerH() : with.FastImpactPowerV();
+            float impactPowerF = myPower + withPower;
+            double impactPower = impactPowerF;
             if (impactPower > _breakForce)
                 Destroy(new DTImpact(with));
-            if (CalculatePersonalImpactPower(with, from) > _impactThreshold)
+            float personalPower = _customPersonalImpact ? CalculatePersonalImpactPower(with, from) : Math.Abs(myPower);
+            if (personalPower > _impactThreshold)
                 _didImpactSound = PlayCollideSound(from);
             if (impactPower <= _impactThreshold)
                 return;

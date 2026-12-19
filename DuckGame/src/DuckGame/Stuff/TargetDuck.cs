@@ -360,7 +360,7 @@ namespace DuckGame
 
         public override void Update()
         {
-            impacting.Clear();
+            _impactingSet.Clear();
             if (_up && _popup && holdObject is Gun)
                 UpdateFire();
             UpdateCollision();

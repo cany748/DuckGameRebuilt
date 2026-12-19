@@ -756,6 +756,7 @@ namespace DuckGame
         public Duck(float xval, float yval, Profile pro)
           : base(xval, yval)
         {
+            _customWeight = true;
             shouldbegraphicculled = false;
             _featherVolume = new FeatherVolume(this)
             {

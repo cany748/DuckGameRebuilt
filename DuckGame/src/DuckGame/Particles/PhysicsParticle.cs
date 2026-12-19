@@ -134,19 +134,19 @@ namespace DuckGame
                 }
                 if (!_grounded)
                 {
-                    if (hSpeed > 0)
-                        hSpeed -= _airFriction;
-                    if (hSpeed < 0)
-                        hSpeed += _airFriction;
-                    if (hSpeed < _airFriction && hSpeed > -_airFriction)
-                        hSpeed = 0f;
-                    if (vSpeed < 4)
-                        vSpeed += 0.1f * _gravMult;
-                    if (float.IsNaN(hSpeed))
-                        hSpeed = 0f;
-                    _spinAngle -= 10 * Math.Sign(hSpeed);
+                    if (_hSpeed > 0)
+                        _hSpeed -= _airFriction;
+                    if (_hSpeed < 0)
+                        _hSpeed += _airFriction;
+                    if (_hSpeed < _airFriction && _hSpeed > -_airFriction)
+                        _hSpeed = 0f;
+                    if (_vSpeed < 4)
+                        _vSpeed += 0.1f * _gravMult;
+                    if (float.IsNaN(_hSpeed))
+                        _hSpeed = 0f;
+                    _spinAngle -= 10 * (_hSpeed > 0f ? 1 : (_hSpeed < 0f ? -1 : 0));
 
-                    Thing thing = Level.current.things.CollisionPointFastBlock(x + hSpeed, y + vSpeed);
+                    Thing thing = Level.current.things.CollisionPointFastBlock(x + _hSpeed, y + _vSpeed);
 
                     if (thing != null && _framesAlive < 2) _waitForNoCollide = true;
                     if (thing != null && _waitForNoCollide) thing = null;
@@ -156,46 +156,46 @@ namespace DuckGame
                     if (thing != null)
                     {
                         _touchedFloor = true;
-                        if (_bounceSound != "" && (Math.Abs(vSpeed) > 1 || Math.Abs(hSpeed) > 1))
+                        if (_bounceSound != "" && (Math.Abs(_vSpeed) > 1 || Math.Abs(_hSpeed) > 1))
                         {
                             SFX.DontSave = 1;
                             SFX.Play(_bounceSound, 0.5f, Rando.Float(0.2f) - 0.1f);
                         }
-                        if (vSpeed > 0 && thing.top > y)
+                        if (_vSpeed > 0 && thing.top > y)
                         {
-                            vSpeed = (float)-(vSpeed * _bounceEfficiency);
+                            _vSpeed = (float)-(_vSpeed * _bounceEfficiency);
                             _hit = true;
-                            if (Math.Abs(vSpeed) < 0.5f)
+                            if (Math.Abs(_vSpeed) < 0.5f)
                             {
-                                vSpeed = 0f;
+                                _vSpeed = 0f;
                                 _grounded = true;
                             }
                         }
-                        else if (vSpeed < 0 && thing.bottom < y)
+                        else if (_vSpeed < 0 && thing.bottom < y)
                         {
-                            vSpeed = (float)-(vSpeed * _bounceEfficiency);
+                            _vSpeed = (float)-(_vSpeed * _bounceEfficiency);
                             _hit = true;
                         }
-                        if (hSpeed > 0 && thing.left > x)
+                        if (_hSpeed > 0 && thing.left > x)
                         {
-                            hSpeed = (float)-(hSpeed * _bounceEfficiency);
+                            _hSpeed = (float)-(_hSpeed * _bounceEfficiency);
                             _hit = true;
                             if (_sticky > 0 && Rando.Float(1f) < _sticky)
                             {
-                                hSpeed = 0f;
-                                vSpeed = 0f;
+                                _hSpeed = 0f;
+                                _vSpeed = 0f;
                                 _foreverGrounded = true;
                                 _stickDir = 1f;
                             }
                         }
-                        else if (hSpeed < 0 && thing.right < x)
+                        else if (_hSpeed < 0 && thing.right < x)
                         {
-                            hSpeed = (float)-(hSpeed * _bounceEfficiency);
+                            _hSpeed = (float)-(_hSpeed * _bounceEfficiency);
                             _hit = true;
                             if (_sticky > 0 && Rando.Float(1f) < _sticky)
                             {
-                                hSpeed = 0f;
-                                vSpeed = 0f;
+                                _hSpeed = 0f;
+                                _vSpeed = 0f;
                                 _foreverGrounded = true;
                                 _stickDir = -1f;
                             }
@@ -204,8 +204,8 @@ namespace DuckGame
                     }
                     else
                     {
-                        x += hSpeed;
-                        y += vSpeed;
+                        x += _hSpeed;
+                        y += _vSpeed;
                     }
                 }
                 if (_spinAngle > 360) _spinAngle -= 360f;

@@ -67,32 +67,33 @@
                 return;
             if (hSpeed > 0f)
                 hSpeed -= 0.1f;
-            if (hSpeed < 0f)
-                hSpeed += 0.1f;
-            if (hSpeed < 0.1f && hSpeed > -0.1f)
-                hSpeed = 0f;
-            if (vSpeed < 1f)
-                vSpeed += 0.06f;
-            if (vSpeed < 0f)
+            if (_hSpeed < 0f)
+                _hSpeed += 0.1f;
+            if (_hSpeed < 0.1f && _hSpeed > -0.1f)
+                _hSpeed = 0f;
+            if (_vSpeed < 1f)
+                _vSpeed += 0.06f;
+            if (_vSpeed < 0f)
             {
                 _sprite.speed = 0f;
-                if (Level.CheckPoint<Block>(x, y - 7f) is Thing thing && thing.solid && thing.y >= top)
+                Thing thing = Level.current.things.CollisionPointFastBlock(x, y - 7f);
+                if (thing != null && thing._solid && thing.y >= top)
                 {
-                    vSpeed = 0f;
+                    _vSpeed = 0f;
                     lastthing = thing;
                 }
             }
-            else if (Level.CheckPoint<IPlatform>(x, y + 3f) is Thing thing && thing.solid && thing.y >= top)
+            else if (Level.CheckPoint<IPlatform>(x, y + 3f) is Thing thing && thing._solid && thing.y >= top)
             {
                 lastthing = thing;
-                vSpeed = 0f;
+                _vSpeed = 0f;
                 _sprite.speed = 0f;
                 if (thing.isBlock)
                     _rested = true;
             }
             else
                 _sprite.speed = 0.3f;
-            x += hSpeed;
+            x += _hSpeed;
             y += vSpeed;
         }
     }

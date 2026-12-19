@@ -255,17 +255,27 @@ namespace DuckGame
         {
             private float[] _values = new float[64];
             private DepthSlot[] _lists = new DepthSlot[64];
+            private ulong[] _sortPairs = new ulong[64];
             public int Count;
-            private bool _hasNaN;
+            private bool _sorted;
 
             private int[] _slotKeys = new int[256];
             private DepthSlot[] _slotLists = new DepthSlot[256];
             private int[] _usedSlots = new int[64];
 
-            public float this[int index] => _values[index];
+            [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+            public DepthList ListAt(int index) => _lists[_sorted ? (int)(uint)_sortPairs[index] : index].List;
 
             [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-            public DepthList ListAt(int index) => _lists[index].List;
+            private static unsafe uint FloatToSortableUint(float value)
+            {
+                if (value != value)
+                    return 0u;
+                if (value == 0f)
+                    return 0x80000000u;
+                int bits = *(int*)&value;
+                return bits >= 0 ? ((uint)bits | 0x80000000u) : ~(uint)bits;
+            }
 
             private static unsafe int KeyBits(float value)
             {
@@ -309,12 +319,12 @@ namespace DuckGame
                 {
                     Array.Resize(ref _values, Count * 2);
                     Array.Resize(ref _lists, Count * 2);
+                    Array.Resize(ref _sortPairs, Count * 2);
                     Array.Resize(ref _usedSlots, Count * 2);
                 }
                 _values[Count] = value;
                 _lists[Count].List = list;
-                if (value != value)
-                    _hasNaN = true;
+                _sortPairs[Count] = ((ulong)FloatToSortableUint(value) << 32) | (uint)Count;
                 Count++;
                 if (Count * 2 > _slotKeys.Length)
                 {
@@ -341,67 +351,46 @@ namespace DuckGame
                 for (int i = 0; i < Count; i++)
                     slots[used[i]].List = null;
                 Count = 0;
-                _hasNaN = false;
+                _sorted = false;
             }
 
-            // The keys are distinct, so every correct sort gives the same order. About half of the batches
-            // arrive in order already.
+            // Sorts only the distinct depth keys via pure ulong[] pairs (zero GC write barriers).
             public void Sort()
             {
                 int count = Count;
                 if (count <= 1)
                     return;
-                float[] values = _values;
-                if (!_hasNaN)
-                {
-                    for (int i = 1; i < count; i++)
-                    {
-                        if (values[i] < values[i - 1])
-                        {
-                            SortFast(0, count - 1);
-                            return;
-                        }
-                    }
-                    return;
-                }
+                ulong[] pairs = _sortPairs;
                 for (int i = 1; i < count; i++)
                 {
-                    if (Less(values[i], values[i - 1]))
+                    if (pairs[i] < pairs[i - 1])
                     {
-                        SortWithNaN(0, count - 1);
+                        SortPairs(pairs, 0, count - 1);
+                        _sorted = true;
                         return;
                     }
                 }
             }
 
-            // x != x is IsNaN, which isn't inlined across assemblies under Mono AOT.
-            [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-            private static bool Less(float a, float b) => a < b || (a != a && b == b);
-
-            private void SortFast(int low, int high)
+            private static void SortPairs(ulong[] a, int low, int high)
             {
-                float[] values = _values;
-                DepthSlot[] lists = _lists;
                 while (high - low > 16)
                 {
                     int mid = low + ((high - low) >> 1);
-                    float a = values[low], b = values[mid], c = values[high];
-                    float pivot = a < b ? (b < c ? b : (a < c ? c : a)) : (a < c ? a : (b < c ? c : b));
+                    ulong va = a[low], vb = a[mid], vc = a[high];
+                    ulong pivot = va < vb ? (vb < vc ? vb : (va < vc ? vc : va)) : (va < vc ? va : (vb < vc ? vc : vb));
                     int i = low, j = high;
                     while (i <= j)
                     {
-                        while (values[i] < pivot)
+                        while (a[i] < pivot)
                             i++;
-                        while (pivot < values[j])
+                        while (pivot < a[j])
                             j--;
                         if (i <= j)
                         {
-                            float swap = values[i];
-                            values[i] = values[j];
-                            values[j] = swap;
-                            DepthList swapList = lists[i].List;
-                            lists[i].List = lists[j].List;
-                            lists[j].List = swapList;
+                            ulong tmp = a[i];
+                            a[i] = a[j];
+                            a[j] = tmp;
                             i++;
                             j--;
                         }
@@ -409,82 +398,26 @@ namespace DuckGame
                     if (j - low < high - i)
                     {
                         if (low < j)
-                            SortFast(low, j);
+                            SortPairs(a, low, j);
                         low = i;
                     }
                     else
                     {
                         if (i < high)
-                            SortFast(i, high);
+                            SortPairs(a, i, high);
                         high = j;
                     }
                 }
                 for (int i = low + 1; i <= high; i++)
                 {
-                    float value = values[i];
-                    DepthList list = lists[i].List;
+                    ulong v = a[i];
                     int j = i - 1;
-                    while (j >= low && value < values[j])
+                    while (j >= low && v < a[j])
                     {
-                        values[j + 1] = values[j];
-                        lists[j + 1].List = lists[j].List;
+                        a[j + 1] = a[j];
                         j--;
                     }
-                    values[j + 1] = value;
-                    lists[j + 1].List = list;
-                }
-            }
-
-            private void SortWithNaN(int low, int high)
-            {
-                float[] values = _values;
-                DepthSlot[] lists = _lists;
-                while (high - low > 12)
-                {
-                    float pivot = values[low + (high - low) / 2];
-                    int i = low, j = high;
-                    while (i <= j)
-                    {
-                        while (Less(values[i], pivot))
-                            i++;
-                        while (Less(pivot, values[j]))
-                            j--;
-                        if (i <= j)
-                        {
-                            float swap = values[i];
-                            values[i] = values[j];
-                            values[j] = swap;
-                            DepthList swapList = lists[i].List;
-                            lists[i].List = lists[j].List;
-                            lists[j].List = swapList;
-                            i++;
-                            j--;
-                        }
-                    }
-                    if (j - low < high - i)
-                    {
-                        SortWithNaN(low, j);
-                        low = i;
-                    }
-                    else
-                    {
-                        SortWithNaN(i, high);
-                        high = j;
-                    }
-                }
-                for (int i = low + 1; i <= high; i++)
-                {
-                    float value = values[i];
-                    DepthList list = lists[i].List;
-                    int j = i - 1;
-                    while (j >= low && Less(value, values[j]))
-                    {
-                        values[j + 1] = values[j];
-                        lists[j + 1].List = lists[j].List;
-                        j--;
-                    }
-                    values[j + 1] = value;
-                    lists[j + 1].List = list;
+                    a[j + 1] = v;
                 }
             }
         }
@@ -1296,18 +1229,25 @@ namespace DuckGame
             _device.Indices = _quadIndices;
 
             Material prevMaterial = null;
+            bool prevWasRedHot = false;
             for (int i = 0; i < subCount; i++)
             {
                 ref SubBatch sb = ref _subBatches[i];
                 if (prevMaterial != null && sb.Material == null)
+                {
                     _batch.Setup();
+                    prevWasRedHot = false;
+                }
                 prevMaterial = sb.Material;
                 if (!ReferenceEquals(_device.Textures[0], sb.Texture))
                     _device.Textures[0] = sb.Texture;
                 if (sb.Material != null)
                 {
                     sb.Material.batchItem = sb.FirstItem;
-                    sb.Material.SetMatrixTransform(_batch.fullMatrix);
+                    bool isRedHot = sb.Material is MaterialRedHot;
+                    if (!(isRedHot && prevWasRedHot))
+                        sb.Material.SetMatrixTransform(_batch.fullMatrix);
+                    prevWasRedHot = isRedHot;
                     sb.Material.Apply();
                 }
                 _device.DrawIndexedPrimitives(PrimitiveType.TriangleList, ringBase + sb.StartVertex, 0, sb.VertexCount, 0, sb.VertexCount / 4 * 2);

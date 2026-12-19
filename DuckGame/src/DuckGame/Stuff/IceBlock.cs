@@ -82,6 +82,7 @@ namespace DuckGame
         public IceBlock(float xpos, float ypos)
           : base(xpos, ypos)
         {
+            _customPersonalImpact = true;
             _sprite = new SpriteMap("iceBlock", 16, 16);
             graphic = _sprite;
             center = new Vec2(8f, 8f);

@@ -13,6 +13,14 @@ namespace DuckGame
     /// </summary>
     public abstract class Thing : Transform
     {
+        // Hot collision-query fields packed right after Transform.position into one 64-byte cache line
+        // so CollisionRectAllMaterial / OverlapsRect touch a single cache line per candidate Thing.
+        public int _queryId = -1;
+        protected internal Vec2 _collisionOffset;
+        protected internal Vec2 _collisionSize;
+        private bool _removeFromLevel;
+        protected internal bool _solid = true;
+        public sbyte _offDir = 1;
         public bool isBlock;
         public bool isAnchored;
         public bool SpawnCannonUpdate;
@@ -23,7 +31,10 @@ namespace DuckGame
         public bool shouldbegraphicculled = true;
         public bool currentlyDrawing;
         public bool shouldbeinupdateloop = true;
-        public int _queryId = -1;
+        internal int _blockFineL = int.MinValue;
+        internal int _blockFineT;
+        internal int _blockFineR;
+        internal int _blockFineB;
         public Vec2 oldposition = Vec2.Zero;
         public Vec2 oldcollisionOffset = Vec2.Zero;
         public Vec2 oldcollisionSize = Vec2.Zero;
@@ -56,7 +67,6 @@ namespace DuckGame
         protected string _type = "";
         protected Level _level;
         protected float _lastTeleportDirection;
-        private bool _removeFromLevel;
         protected bool _placed;
         protected bool _canBeGrouped;
         public float overfollow;
@@ -80,7 +90,6 @@ namespace DuckGame
         public bool serverOnly;
         private bool _action;
         private Anchor _anchor;
-        public sbyte _offDir = 1;
         protected Layer _layer;
         protected bool _initialized;
         protected int _placementCost = 4;
@@ -109,9 +118,6 @@ namespace DuckGame
         /// </summary>
         protected HashSet<string> _contextMenuFilter = new HashSet<string>();
         public Sprite _editorIcon;
-        protected bool _solid = true;
-        protected Vec2 _collisionOffset;
-        protected Vec2 _collisionSize;
         protected float _topQuick;
         protected float _bottomQuick;
         protected float _leftQuick;
