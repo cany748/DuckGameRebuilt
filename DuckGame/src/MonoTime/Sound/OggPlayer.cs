@@ -19,17 +19,19 @@ namespace DuckGame
         private float _volume = 1f;
         private bool _shouldLoop;
         private bool _valid = true;
-        private Thread _decoderThread;
-        private bool _killDecodingThread;
+        private volatile bool _killDecodingThread;
         private bool _initialized;
         private VorbisReader _activeSong;
         private VorbisReader _decoderSong;
-        private VorbisReader _streamerSong;
-        private object _decoderDataMutex = new object();
         private object _decoderMutex = new object();
         private object _streamingMutex = new object();
+#if !SWITCH
+        private Thread _decoderThread;
+        private VorbisReader _streamerSong;
+        private object _decoderDataMutex = new object();
         private float[] _decodedData;
         private int _samplesDecoded;
+#endif
         private int _totalSamplesToDecode;
         private int _decodedSamplePosition;
 
@@ -172,6 +174,25 @@ namespace DuckGame
                     _song.Dispose();
                 return;
             }
+            _killDecodingThread = true;
+#if SWITCH
+            lock (SharedDecoderLock)
+                SharedPlayers.Remove(this);
+            lock (_decoderMutex)
+            {
+                _decoderSong?.Dispose();
+                _decoderSong = null;
+                _activeSong = null;
+            }
+            if (_valid && _instance != null)
+            {
+                lock (_instance)
+                {
+                    _instance.Stop();
+                    _instance.Dispose();
+                }
+            }
+#else
             if (_valid)
                 _instance.Dispose();
             try
@@ -182,7 +203,7 @@ namespace DuckGame
             catch (Exception)
             {
             }
-            _killDecodingThread = true;
+#endif
         }
 
         public void Initialize()
@@ -202,7 +223,9 @@ namespace DuckGame
 #if SWITCH
                 for (int index = 0; index < _ring.Length; ++index)
                     _ring[index] = new byte[_buffer.Length];
-#endif
+                _instance.BufferNeeded += new EventHandler<EventArgs>(Thread_Stream);
+                RegisterSharedDecoder(this);
+#else
                 _instance.BufferNeeded += new EventHandler<EventArgs>(Thread_Stream);
                 _decoderThread = new Thread(new ThreadStart(Thread_Decoder))
                 {
@@ -211,6 +234,7 @@ namespace DuckGame
                     IsBackground = true
                 };
                 _decoderThread.Start();
+#endif
             }
             catch
             {
@@ -221,17 +245,74 @@ namespace DuckGame
         }
 
 #if SWITCH
-        // Music is decoded ahead on its own thread into a ring of short PCM buffers, and BufferNeeded (fired
-        // by FNA on the game thread) only hands over what's ready: it never waits for the decoder, which
-        // on this CPU takes far longer than a frame, and no song is ever kept in memory uncompressed.
+        // Music is decoded ahead on a single shared worker thread into per-player rings of short PCM
+        // buffers, and BufferNeeded (fired by FNA on the game thread) only hands over what's ready: it
+        // never waits for the decoder, which on this CPU takes far longer than a frame, and no song is
+        // ever kept in memory uncompressed.
         private const double StreamBufferMs = 100.0;
         private const int DecoderIdleMs = 20;
+        private const int DecoderCore = 1;
+
+        private static readonly object SharedDecoderLock = new object();
+        private static readonly System.Collections.Generic.List<OggPlayer> SharedPlayers = new System.Collections.Generic.List<OggPlayer>();
+        private static Thread _sharedDecoderThread;
 
         private readonly byte[][] _ring = new byte[8][];
         private readonly int[] _ringLengths = new int[8];
         private volatile int _ringRead, _ringWrite;
         private volatile bool _songEnded;
         public static int buffersPlayed, buffersSilent;
+
+        private static void RegisterSharedDecoder(OggPlayer player)
+        {
+            lock (SharedDecoderLock)
+            {
+                if (!SharedPlayers.Contains(player))
+                    SharedPlayers.Add(player);
+                if (_sharedDecoderThread == null)
+                {
+                    _sharedDecoderThread = new Thread(SharedDecoderLoop)
+                    {
+                        CurrentCulture = CultureInfo.InvariantCulture,
+                        Priority = ThreadPriority.BelowNormal,
+                        IsBackground = true
+                    };
+                    _sharedDecoderThread.Start();
+                }
+                Monitor.Pulse(SharedDecoderLock);
+            }
+        }
+
+        private static void SharedDecoderLoop()
+        {
+            SwitchSystem.PinWorkerThread(DecoderCore);
+            OggPlayer[] snapshot = Array.Empty<OggPlayer>();
+            while (true)
+            {
+                int count;
+                lock (SharedDecoderLock)
+                {
+                    count = SharedPlayers.Count;
+                    if (count > snapshot.Length)
+                        snapshot = new OggPlayer[count];
+                    for (int i = 0; i < count; i++)
+                        snapshot[i] = SharedPlayers[i];
+                }
+                bool didWork = false;
+                for (int i = 0; i < count; i++)
+                {
+                    OggPlayer player = snapshot[i];
+                    snapshot[i] = null;
+                    if (player == null || player._killDecodingThread)
+                        continue;
+                    player.Thread_Decoder_LoadNewSong();
+                    if (player.Thread_Decoder_DecodeChunk())
+                        didWork = true;
+                }
+                if (!didWork)
+                    Thread.Sleep(DecoderIdleMs);
+            }
+        }
 
         private void Thread_Decoder_LoadNewSong()
         {
@@ -244,9 +325,9 @@ namespace DuckGame
                 if (_decoderSong != null)
                     _decoderSong.Dispose();
                 _decoderSong = _activeSong;
-                _streamerSong = _activeSong;
                 _decodedSamplePosition = 0;
-                _ringRead = _ringWrite;
+                _ringRead = 0;
+                _ringWrite = 0;
                 _songEnded = false;
                 _totalSamplesToDecode = _decoderSong == null ? 0 : (int)(_decoderSong.TotalSamples * 2L);
             }
@@ -258,7 +339,10 @@ namespace DuckGame
             lock (_decoderMutex)
             {
                 // SoundEffect sets the song before Initialize() creates the buffers.
-                if (_floatBuffer == null || _decoderSong == null || _songEnded || volume == 0.0 || _ringWrite - _ringRead >= _ring.Length)
+                if (_killDecodingThread || _floatBuffer == null || _decoderSong == null || _songEnded || volume == 0.0 || _ringWrite - _ringRead >= _ring.Length)
+                    return false;
+                // Don't keep decoding ahead for stopped tracks once at least one chunk is primed.
+                if (_iSaidStop && _ringWrite > _ringRead)
                     return false;
                 int count = _decoderSong.ReadSamples(_floatBuffer, 0, _floatBuffer.Length);
                 if (count == 0)
@@ -273,7 +357,7 @@ namespace DuckGame
                     return true;
                 }
                 _decodedSamplePosition += count;
-                int slot = _ringWrite % _ring.Length;
+                int slot = _ringWrite & (_ring.Length - 1);
                 byte[] pcm = _ring[slot];
                 for (int index = 0; index < count; ++index)
                 {
@@ -288,42 +372,22 @@ namespace DuckGame
             }
         }
 
-        [System.Runtime.InteropServices.DllImport("__Internal")]
-        private static extern void switch_pin_worker_thread(int core);
-
-        private const int DecoderCore = 1;
-
-        private void Thread_Decoder()
-        {
-            try
-            {
-                switch_pin_worker_thread(DecoderCore);
-            }
-            catch (Exception e) when (e is DllNotFoundException || e is EntryPointNotFoundException)
-            {
-                // Desktop benchmark build.
-            }
-            while (!_killDecodingThread)
-            {
-                Thread_Decoder_LoadNewSong();
-                if (!Thread_Decoder_DecodeChunk())
-                    Thread.Sleep(DecoderIdleMs);
-            }
-        }
-
         private void Thread_Stream(object sender, EventArgs e)
         {
             int read = _ringRead;
             if (_valid && volume != 0.0 && read != _ringWrite)
             {
-                int slot = read % _ring.Length;
+                int slot = read & (_ring.Length - 1);
                 _instance.SubmitBuffer(_ring[slot], 0, _ringLengths[slot]);
                 _ringRead = read + 1;
                 ++buffersPlayed;
                 return;
             }
             if (_songEnded && read == _ringWrite)
+            {
                 Stop();
+                return;
+            }
             ++buffersSilent;
             Array.Clear(_buffer, 0, _buffer.Length);
             _instance.SubmitBuffer(_buffer, 0, _buffer.Length);
@@ -554,6 +618,22 @@ namespace DuckGame
             {
                 if (!_valid)
                     return;
+#if SWITCH
+                if (_songEnded)
+                {
+                    lock (_decoderMutex)
+                    {
+                        if (_decoderSong != null)
+                        {
+                            _decoderSong.DecodedPosition = 0;
+                            _decodedSamplePosition = 0;
+                        }
+                        _ringRead = 0;
+                        _ringWrite = 0;
+                        _songEnded = false;
+                    }
+                }
+#endif
                 _instance.Play();
                 ApplyVolume();
                 _iSaidStop = false;

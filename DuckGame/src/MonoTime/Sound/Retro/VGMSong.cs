@@ -3,7 +3,10 @@ using System;
 using System.IO;
 using System.IO.Compression;
 using System.Reflection;
+#if SWITCH
+using System.Collections.Generic;
 using System.Threading;
+#endif
 
 namespace DuckGame
 {
@@ -79,6 +82,10 @@ namespace DuckGame
 
         public void Play()
         {
+#if SWITCH
+            WaitForWorker();
+            _ready = false;
+#endif
             _instance.Stop();
             _instance.Play();
             _instance.Volume = _volume;
@@ -246,46 +253,48 @@ namespace DuckGame
         // before, so the music comes out sample for sample the same. Only the looping flag can change
         // in the meantime, and the worker gets its value from the moment of the request.
         private static readonly object WorkerLock = new object();
+        private static readonly Queue<(VGMSong song, bool looped)> Jobs = new Queue<(VGMSong, bool)>();
         private static Thread _worker;
-        private static VGMSong _job;
-        private static bool _jobLooped;
         private bool _busy, _ready;
         private int _readyHalf;
-
-        [System.Runtime.InteropServices.DllImport("__Internal")]
-        private static extern void switch_pin_worker_thread(int core);
 
         private const int WorkerCore = 1;
 
         private static void WorkerLoop()
         {
-            try
-            {
-                switch_pin_worker_thread(WorkerCore);
-            }
-            catch (Exception e) when (e is DllNotFoundException || e is EntryPointNotFoundException)
-            {
-                // Desktop benchmark build.
-            }
+            SwitchSystem.PinWorkerThread(WorkerCore);
             while (true)
             {
                 VGMSong song;
                 bool looped;
                 lock (WorkerLock)
                 {
-                    while (_job == null)
+                    while (Jobs.Count == 0)
                         Monitor.Wait(WorkerLock);
-                    song = _job;
-                    looped = _jobLooped;
-                    _job = null;
+                    (song, looped) = Jobs.Dequeue();
                 }
-                int half = song.Synthesize(looped);
-                lock (WorkerLock)
+                int half = 0;
+                bool ok = false;
+                try
                 {
-                    song._readyHalf = half;
-                    song._ready = true;
-                    song._busy = false;
-                    Monitor.PulseAll(WorkerLock);
+                    half = song.Synthesize(looped);
+                    ok = true;
+                }
+                catch (Exception)
+                {
+                }
+                finally
+                {
+                    lock (WorkerLock)
+                    {
+                        if (ok)
+                        {
+                            song._readyHalf = half;
+                            song._ready = true;
+                        }
+                        song._busy = false;
+                        Monitor.PulseAll(WorkerLock);
+                    }
                 }
             }
         }
@@ -306,6 +315,7 @@ namespace DuckGame
             if (PerfTest.NoMusicWorker)
                 return false;
             bool low = _instance.PendingBufferCount <= 1;
+            int readyHalf = -1;
             lock (WorkerLock)
             {
                 if (_busy)
@@ -318,9 +328,13 @@ namespace DuckGame
                 if (_ready)
                 {
                     _ready = false;
-                    Submit(_readyHalf);
-                    return true;
+                    readyHalf = _readyHalf;
                 }
+            }
+            if (readyHalf >= 0)
+            {
+                Submit(readyHalf);
+                return true;
             }
             if (low)
                 return false;
@@ -338,8 +352,7 @@ namespace DuckGame
                     _worker.Start();
                 }
                 _busy = true;
-                _job = this;
-                _jobLooped = _looped;
+                Jobs.Enqueue((this, _looped));
                 Monitor.PulseAll(WorkerLock);
             }
             return true;
@@ -357,7 +370,9 @@ namespace DuckGame
             return true;
         }
 
+#if SWITCH
         internal byte[] SynthesizedBuffer => _buffer;
+#endif
 
         private void Submit(int num12)
         {

@@ -24,6 +24,9 @@ namespace DuckGame
         [DllImport("__Internal")]
         private static extern int switch_account_name(byte[] output, int outputSize);
 
+        [DllImport("__Internal")]
+        private static extern void switch_pin_worker_thread(int core);
+
         private static bool _missing;
 
         private static bool Run(Action call)
@@ -74,6 +77,8 @@ namespace DuckGame
         public static void ShowControllerConfig() => Run(() => switch_controller_config(Math.Min(8, MonoMain.MaximumGamepadCount)));
 
         public static void SetLRAssignment(bool on) => Run(() => switch_lr_assignment(on ? 1 : 0));
+
+        public static void PinWorkerThread(int core) => Run(() => switch_pin_worker_thread(core));
 
         private static bool _accountRead;
         private static string _accountName;

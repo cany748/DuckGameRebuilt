@@ -292,7 +292,10 @@ namespace DuckGame
         {
             if (_prefetch == null)
                 return;
-            _prefetch.Join();
+            // Pump main-thread Tasker items while waiting so legacy XML levels (DuckFile.ConvertLevel)
+            // cannot deadlock against Join().
+            while (!_prefetch.Join(1))
+                Tasker.RunTasks();
             _prefetch = null;
             if (_data == null)
                 _data = _prefetched;

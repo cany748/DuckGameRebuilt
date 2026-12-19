@@ -345,6 +345,7 @@ namespace DuckGame
             }
         }
 
+#if SWITCH
         // Parses this chunk and every chunk under it, so the level loader finds them all parsed. Used to
         // prepare the next level on a worker thread (Switch); the chunks must not be in use meanwhile.
         internal void DeserializeTree()
@@ -367,6 +368,7 @@ namespace DuckGame
                     chunk?.DeserializeTree();
             }
         }
+#endif
 
         public T GetChunk<T>(string name) => GetChunk<T>(name, false);
 

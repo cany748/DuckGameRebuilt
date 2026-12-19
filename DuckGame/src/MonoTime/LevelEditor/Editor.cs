@@ -5127,6 +5127,7 @@ namespace DuckGame
 
         public static List<ClassMember> GetMembers<T>() => GetMembers(typeof(T));
 
+#if SWITCH
         // The member caches are also filled by the worker thread that prepares the next level (Switch).
         private static readonly object MemberCacheLock = new object();
 
@@ -5135,6 +5136,9 @@ namespace DuckGame
             lock (MemberCacheLock)
                 return GetMembersLocked(t);
         }
+#else
+        public static List<ClassMember> GetMembers(Type t) => GetMembersLocked(t);
+#endif
 
         private static List<ClassMember> GetMembersLocked(Type t)
         {
@@ -5164,11 +5168,15 @@ namespace DuckGame
             return members2;
         }
 
+#if SWITCH
         public static List<ClassMember> GetStaticMembers(Type t)
         {
             lock (MemberCacheLock)
                 return GetStaticMembersLocked(t);
         }
+#else
+        public static List<ClassMember> GetStaticMembers(Type t) => GetStaticMembersLocked(t);
+#endif
 
         private static List<ClassMember> GetStaticMembersLocked(Type t)
         {
@@ -5202,7 +5210,9 @@ namespace DuckGame
 
         public static ClassMember GetMember(Type t, string name)
         {
+#if SWITCH
             lock (MemberCacheLock)
+#endif
             {
                 Dictionary<string, ClassMember> dictionary;
                 if (!_classMemberNames.TryGetValue(t, out dictionary))
