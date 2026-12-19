@@ -57,9 +57,12 @@ DGR's own crash log is `/switch/DuckGame/game/ducklog.txt`, saves live in `/swit
 - FNA libraries must be built with devkitA64's own compiler flags (`-mtp=soft` for TLS).
 - Threads created with libnx's "default core" would all be pinned to core 0; `source/thread_wrap.c`
   keeps the game loop on core 0 and spreads every other thread over cores 1-2.
+- `source/io_wrap.c` wraps `getcwd` and `mkdir` (`-Wl,--wrap=getcwd -Wl,--wrap=mkdir`): under `hbmenu`/`hbloader` libnx returns `sdmc:/...` paths that break `.NET` `Path.GetFullPath` and `DuckFile.CreatePath`, and devkitPro newlib's `mkdir` dereferences `devoptab_list[-1]` on unknown device prefixes. Stripping `sdmc:` and guarding `FindDevice(path) < 0` fixes editor playtesting (`TEST LEVEL`) on hardware.
+- `MonoMain.cs` omits `Process.GetCurrentProcess().Kill()` under `#if !SWITCH` so exiting to hbmenu does not trigger a crash.
 - Audio bypasses SDL: `source/faudio_switch.c` replaces FAudio's device layer (linker `--wrap`) and mixes
   one audren frame (240 samples, 5 ms) at a time from its own thread on core 2, with 2 frames queued
-  (10 ms: a sound plays within about one 60 FPS frame). `audio=mixed/starved` in PERF lines counts underruns.
+  (10 ms: a sound plays within about one 60 FPS frame) and `audrvUpdate` called right after `audrenWaitFrame`
+  so released wavebufs are observed immediately on real hardware. `audio=mixed/starved` in PERF lines counts underruns.
   SDL2's Switch driver queued only two buffers, which either underran or added a lot of latency.
 - `DuckGame.Switch/Platform/SwitchDisplay.cs` renders at 1280x720 handheld and 1920x1080 docked and
   follows dock changes (SDL2 always reports a 1920x1080 display mode).
@@ -69,9 +72,14 @@ DGR's own crash log is `/switch/DuckGame/game/ducklog.txt`, saves live in `/swit
 - SDL2 on Switch allows a single audio device, so music is streamed through
   `DynamicSoundEffectInstance` instead of FNA's `MediaPlayer`.
 - Unix domain sockets are rejected in the P/Invoke shim (Horizon has none).
-- `build.sh` runs `Switch/tools/SuppressGCTransition` on the published FNA.dll: FNA3D's per-draw P/Invokes
+- `build.sh` runs `Switch/tools/SuppressGCTransition` on the published FNA.dll: hot FNA3D and SDL2 P/Invokes
   get `[SuppressGCTransition]`, so Mono skips the GC-safe switch (and its stack copy) around each of them.
   Only short calls that never wait or call back into managed code are on its list.
+- `native/build_aot.sh` compiles LLVM AOT units for `-mcpu=cortex-a57` with `inline-limit=100`.
+- Rendering & simulation optimizations (all bit-exact under `-perftest -verify`):
+  - Batched sprite ring-buffer uploads (`MTSpriteBatcher.FlushSubBatches`), skipping redundant `basic.fx` passes and `ulong[]` distinct-depth sorting without GC write barriers.
+  - Reusable fullscreen shader render targets and cached uniform lookups (`MaterialLavaWobble`, `Material`, `MaterialRedHot`).
+  - Flat struct spatial grids (`QuadTreeObjectList.TypeCellGrid`), a `16×16` fine `Block` point grid for particles, cache-line packing of hot collision fields in `Thing`, non-generic physics/fire sweeps, devirtualized physics hot getters, and flat `SmallMaterialSet` storage for `impacting`/`solidImpacting`.
 
 ## Release framework
 
